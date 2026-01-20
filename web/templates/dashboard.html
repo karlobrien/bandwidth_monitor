@@ -1,0 +1,700 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bandwidth Monitor</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+            background: #1a1a2e;
+            color: #eee;
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        /* Header */
+        .header {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 30px;
+            gap: 15px;
+        }
+
+        .header h1 {
+            font-size: 1.8rem;
+            color: #fff;
+        }
+
+        .header-info {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 20px;
+        }
+
+        .header-info span {
+            font-size: 0.9rem;
+            color: #aaa;
+        }
+
+        .btn {
+            background: #0f3460;
+            color: #fff;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 0.95rem;
+            transition: background 0.2s;
+        }
+
+        .btn:hover {
+            background: #1a4a7a;
+        }
+
+        .btn:disabled {
+            background: #333;
+            cursor: not-allowed;
+        }
+
+        /* Cards Grid */
+        .cards {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+            gap: 20px;
+            margin-bottom: 30px;
+        }
+
+        .card {
+            background: #16213e;
+            border-radius: 12px;
+            padding: 25px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
+        }
+
+        .card h2 {
+            font-size: 1rem;
+            color: #888;
+            margin-bottom: 15px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        /* Current Speed Card */
+        .speed-value {
+            font-size: 3rem;
+            font-weight: bold;
+            margin-bottom: 5px;
+        }
+
+        .speed-unit {
+            font-size: 1.2rem;
+            color: #888;
+        }
+
+        .speed-indicator {
+            display: inline-block;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            margin-right: 10px;
+        }
+
+        .speed-indicator.green { background: #00c853; }
+        .speed-indicator.yellow { background: #ffc107; }
+        .speed-indicator.red { background: #ff5252; }
+
+        .speed-details {
+            margin-top: 15px;
+            font-size: 0.9rem;
+            color: #aaa;
+        }
+
+        .speed-details div {
+            margin-bottom: 5px;
+        }
+
+        /* Stats Card */
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 15px;
+        }
+
+        .stat-item {
+            text-align: center;
+        }
+
+        .stat-value {
+            font-size: 1.5rem;
+            font-weight: bold;
+            color: #fff;
+        }
+
+        .stat-label {
+            font-size: 0.8rem;
+            color: #888;
+            margin-top: 5px;
+        }
+
+        /* Chart Section */
+        .chart-section {
+            background: #16213e;
+            border-radius: 12px;
+            padding: 25px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
+        }
+
+        .chart-header {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+            gap: 15px;
+        }
+
+        .chart-header h2 {
+            font-size: 1.2rem;
+            color: #fff;
+        }
+
+        .time-filters {
+            display: flex;
+            gap: 10px;
+        }
+
+        .time-btn {
+            background: transparent;
+            color: #888;
+            border: 1px solid #333;
+            padding: 8px 16px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 0.85rem;
+            transition: all 0.2s;
+        }
+
+        .time-btn:hover {
+            border-color: #0f3460;
+            color: #fff;
+        }
+
+        .time-btn.active {
+            background: #0f3460;
+            border-color: #0f3460;
+            color: #fff;
+        }
+
+        .chart-container {
+            position: relative;
+            height: 300px;
+        }
+
+        /* Loading & Error States */
+        .loading {
+            text-align: center;
+            padding: 40px;
+            color: #888;
+        }
+
+        .error {
+            text-align: center;
+            padding: 20px;
+            color: #ff5252;
+            background: rgba(255, 82, 82, 0.1);
+            border-radius: 8px;
+            margin-bottom: 20px;
+        }
+
+        /* Mobile Responsive */
+        @media (max-width: 600px) {
+            body {
+                padding: 15px;
+            }
+
+            .header {
+                flex-direction: column;
+                align-items: flex-start;
+            }
+
+            .header h1 {
+                font-size: 1.5rem;
+            }
+
+            .header-info {
+                width: 100%;
+                justify-content: space-between;
+            }
+
+            .speed-value {
+                font-size: 2.5rem;
+            }
+
+            .stats-grid {
+                grid-template-columns: 1fr 1fr;
+            }
+
+            .chart-header {
+                flex-direction: column;
+                align-items: flex-start;
+            }
+
+            .time-filters {
+                width: 100%;
+                justify-content: space-between;
+            }
+
+            .time-btn {
+                flex: 1;
+                padding: 8px 10px;
+            }
+
+            .chart-container {
+                height: 250px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- Header -->
+        <header class="header">
+            <h1>Bandwidth Monitor</h1>
+            <div class="header-info">
+                <span id="lastTest">Last test: --</span>
+                <span id="nextTest">Next test: --</span>
+                <button class="btn" id="runTestBtn" onclick="triggerTest()">Run Test Now</button>
+            </div>
+        </header>
+
+        <!-- Error Display -->
+        <div id="errorDisplay" class="error" style="display: none;"></div>
+
+        <!-- Cards -->
+        <div class="cards">
+            <!-- Current Speed Card -->
+            <div class="card">
+                <h2>Current Speed</h2>
+                <div>
+                    <span class="speed-indicator" id="speedIndicator"></span>
+                    <span class="speed-value" id="downloadSpeed">--</span>
+                    <span class="speed-unit">Mbps</span>
+                </div>
+                <div class="speed-details">
+                    <div>Upload: <span id="uploadSpeed">--</span> Mbps</div>
+                    <div>Latency: <span id="latency">--</span> ms</div>
+                </div>
+            </div>
+
+            <!-- Statistics Card -->
+            <div class="card">
+                <h2>Statistics</h2>
+                <div class="stats-grid">
+                    <div class="stat-item">
+                        <div class="stat-value" id="avgSpeed">--</div>
+                        <div class="stat-label">Avg Download</div>
+                    </div>
+                    <div class="stat-item">
+                        <div class="stat-value" id="minSpeed">--</div>
+                        <div class="stat-label">Min Download</div>
+                    </div>
+                    <div class="stat-item">
+                        <div class="stat-value" id="maxSpeed">--</div>
+                        <div class="stat-label">Max Download</div>
+                    </div>
+                    <div class="stat-item">
+                        <div class="stat-value" id="uptime">--</div>
+                        <div class="stat-label">Uptime</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Chart Section -->
+        <div class="chart-section">
+            <div class="chart-header">
+                <h2>Speed History</h2>
+                <div class="time-filters">
+                    <button class="time-btn active" data-range="24h" onclick="setTimeRange('24h')">24h</button>
+                    <button class="time-btn" data-range="7d" onclick="setTimeRange('7d')">7d</button>
+                    <button class="time-btn" data-range="30d" onclick="setTimeRange('30d')">30d</button>
+                    <button class="time-btn" data-range="all" onclick="setTimeRange('all')">All</button>
+                </div>
+            </div>
+            <div class="chart-container">
+                <canvas id="speedChart"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Configuration
+        const REFRESH_INTERVAL = 60000; // 60 seconds
+        const SPEED_THRESHOLD_GOOD = 50; // Mbps - green
+        const SPEED_THRESHOLD_OK = 25;   // Mbps - yellow (below this is red)
+
+        // State
+        let currentTimeRange = '24h';
+        let speedChart = null;
+        let refreshTimer = null;
+        let countdownTimer = null;
+        let nextTestTime = null;
+
+        // Initialize
+        document.addEventListener('DOMContentLoaded', () => {
+            initChart();
+            fetchData();
+            startRefreshTimer();
+        });
+
+        // Chart initialization
+        function initChart() {
+            const ctx = document.getElementById('speedChart').getContext('2d');
+            speedChart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [
+                        {
+                            label: 'Download (Mbps)',
+                            data: [],
+                            borderColor: '#4fc3f7',
+                            backgroundColor: 'rgba(79, 195, 247, 0.1)',
+                            fill: true,
+                            tension: 0.3,
+                            pointRadius: 2,
+                            pointHoverRadius: 5
+                        },
+                        {
+                            label: 'Upload (Mbps)',
+                            data: [],
+                            borderColor: '#81c784',
+                            backgroundColor: 'rgba(129, 199, 132, 0.1)',
+                            fill: true,
+                            tension: 0.3,
+                            pointRadius: 2,
+                            pointHoverRadius: 5
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: {
+                        intersect: false,
+                        mode: 'index'
+                    },
+                    plugins: {
+                        legend: {
+                            position: 'top',
+                            labels: {
+                                color: '#888',
+                                usePointStyle: true
+                            }
+                        },
+                        tooltip: {
+                            backgroundColor: '#16213e',
+                            titleColor: '#fff',
+                            bodyColor: '#aaa',
+                            borderColor: '#333',
+                            borderWidth: 1
+                        }
+                    },
+                    scales: {
+                        x: {
+                            grid: {
+                                color: 'rgba(255, 255, 255, 0.05)'
+                            },
+                            ticks: {
+                                color: '#888',
+                                maxRotation: 45,
+                                minRotation: 0
+                            }
+                        },
+                        y: {
+                            beginAtZero: true,
+                            grid: {
+                                color: 'rgba(255, 255, 255, 0.05)'
+                            },
+                            ticks: {
+                                color: '#888',
+                                callback: (value) => value + ' Mbps'
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        // Fetch all data
+        async function fetchData() {
+            try {
+                hideError();
+                await Promise.all([fetchResults(), fetchStats()]);
+            } catch (error) {
+                showError('Failed to fetch data: ' + error.message);
+            }
+        }
+
+        // Fetch results from API
+        async function fetchResults() {
+            const limit = getResultLimit();
+            const response = await fetch(`/api/results?limit=${limit}`);
+            if (!response.ok) throw new Error('Failed to fetch results');
+
+            const results = await response.json();
+            updateCurrentSpeed(results);
+            updateChart(results);
+            updateLastTestTime(results);
+        }
+
+        // Fetch stats from API
+        async function fetchStats() {
+            const response = await fetch('/api/stats');
+            if (!response.ok) throw new Error('Failed to fetch stats');
+
+            const stats = await response.json();
+            updateStats(stats);
+        }
+
+        // Get result limit based on time range
+        function getResultLimit() {
+            switch (currentTimeRange) {
+                case '24h': return 24;  // Assuming hourly tests
+                case '7d': return 168;
+                case '30d': return 720;
+                case 'all': return 10000;
+                default: return 100;
+            }
+        }
+
+        // Filter results based on time range
+        function filterResultsByTimeRange(results) {
+            if (currentTimeRange === 'all') return results;
+
+            const now = new Date();
+            let cutoff;
+
+            switch (currentTimeRange) {
+                case '24h':
+                    cutoff = new Date(now - 24 * 60 * 60 * 1000);
+                    break;
+                case '7d':
+                    cutoff = new Date(now - 7 * 24 * 60 * 60 * 1000);
+                    break;
+                case '30d':
+                    cutoff = new Date(now - 30 * 24 * 60 * 60 * 1000);
+                    break;
+                default:
+                    return results;
+            }
+
+            return results.filter(r => new Date(r.timestamp) >= cutoff);
+        }
+
+        // Update current speed display
+        function updateCurrentSpeed(results) {
+            if (!results || results.length === 0) return;
+
+            const latest = results[0];
+            const downloadEl = document.getElementById('downloadSpeed');
+            const uploadEl = document.getElementById('uploadSpeed');
+            const latencyEl = document.getElementById('latency');
+            const indicatorEl = document.getElementById('speedIndicator');
+
+            if (latest.download_mbps !== null) {
+                const download = latest.download_mbps;
+                downloadEl.textContent = download.toFixed(1);
+
+                // Set indicator color
+                indicatorEl.className = 'speed-indicator';
+                if (download >= SPEED_THRESHOLD_GOOD) {
+                    indicatorEl.classList.add('green');
+                } else if (download >= SPEED_THRESHOLD_OK) {
+                    indicatorEl.classList.add('yellow');
+                } else {
+                    indicatorEl.classList.add('red');
+                }
+            } else {
+                downloadEl.textContent = '--';
+                indicatorEl.className = 'speed-indicator';
+            }
+
+            uploadEl.textContent = latest.upload_mbps !== null
+                ? latest.upload_mbps.toFixed(1)
+                : '--';
+
+            latencyEl.textContent = latest.latency_ms !== null
+                ? latest.latency_ms.toFixed(0)
+                : '--';
+        }
+
+        // Update statistics display
+        function updateStats(stats) {
+            document.getElementById('avgSpeed').textContent =
+                stats.avg_download_mbps ? stats.avg_download_mbps.toFixed(1) : '--';
+            document.getElementById('minSpeed').textContent =
+                stats.min_download_mbps ? stats.min_download_mbps.toFixed(1) : '--';
+            document.getElementById('maxSpeed').textContent =
+                stats.max_download_mbps ? stats.max_download_mbps.toFixed(1) : '--';
+
+            // Calculate uptime percentage
+            if (stats.total_tests > 0) {
+                const uptime = (stats.successful_tests / stats.total_tests * 100).toFixed(1);
+                document.getElementById('uptime').textContent = uptime + '%';
+            } else {
+                document.getElementById('uptime').textContent = '--';
+            }
+        }
+
+        // Update chart with results
+        function updateChart(results) {
+            if (!results || !speedChart) return;
+
+            const filtered = filterResultsByTimeRange(results);
+            // Reverse to show oldest first (left to right)
+            const sorted = [...filtered].reverse();
+
+            const labels = sorted.map(r => formatChartDate(r.timestamp));
+            const downloadData = sorted.map(r => r.download_mbps);
+            const uploadData = sorted.map(r => r.upload_mbps);
+
+            speedChart.data.labels = labels;
+            speedChart.data.datasets[0].data = downloadData;
+            speedChart.data.datasets[1].data = uploadData;
+            speedChart.update('none');
+        }
+
+        // Format date for chart labels
+        function formatChartDate(timestamp) {
+            const date = new Date(timestamp);
+            const now = new Date();
+            const diffDays = Math.floor((now - date) / (24 * 60 * 60 * 1000));
+
+            if (currentTimeRange === '24h') {
+                return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            } else if (diffDays < 7) {
+                return date.toLocaleDateString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+            } else {
+                return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+            }
+        }
+
+        // Update last test time display
+        function updateLastTestTime(results) {
+            const el = document.getElementById('lastTest');
+            if (!results || results.length === 0) {
+                el.textContent = 'Last test: Never';
+                return;
+            }
+
+            const lastTime = new Date(results[0].timestamp);
+            const now = new Date();
+            const diffMinutes = Math.floor((now - lastTime) / 60000);
+
+            if (diffMinutes < 1) {
+                el.textContent = 'Last test: Just now';
+            } else if (diffMinutes < 60) {
+                el.textContent = `Last test: ${diffMinutes}m ago`;
+            } else {
+                const hours = Math.floor(diffMinutes / 60);
+                el.textContent = `Last test: ${hours}h ago`;
+            }
+        }
+
+        // Set time range filter
+        function setTimeRange(range) {
+            currentTimeRange = range;
+
+            // Update button states
+            document.querySelectorAll('.time-btn').forEach(btn => {
+                btn.classList.toggle('active', btn.dataset.range === range);
+            });
+
+            // Refetch data for new range
+            fetchResults();
+        }
+
+        // Trigger manual test
+        async function triggerTest() {
+            const btn = document.getElementById('runTestBtn');
+            btn.disabled = true;
+            btn.textContent = 'Running...';
+
+            try {
+                const response = await fetch('/api/test', { method: 'POST' });
+                if (!response.ok) throw new Error('Failed to trigger test');
+
+                // Wait a bit then refresh
+                setTimeout(() => {
+                    fetchData();
+                    btn.disabled = false;
+                    btn.textContent = 'Run Test Now';
+                }, 3000);
+            } catch (error) {
+                showError('Failed to trigger test: ' + error.message);
+                btn.disabled = false;
+                btn.textContent = 'Run Test Now';
+            }
+        }
+
+        // Refresh timer management
+        function startRefreshTimer() {
+            // Clear existing timers
+            if (refreshTimer) clearInterval(refreshTimer);
+            if (countdownTimer) clearInterval(countdownTimer);
+
+            nextTestTime = Date.now() + REFRESH_INTERVAL;
+
+            // Update countdown display
+            countdownTimer = setInterval(updateCountdown, 1000);
+            updateCountdown();
+
+            // Refresh data
+            refreshTimer = setInterval(() => {
+                fetchData();
+                nextTestTime = Date.now() + REFRESH_INTERVAL;
+            }, REFRESH_INTERVAL);
+        }
+
+        function updateCountdown() {
+            const el = document.getElementById('nextTest');
+            const remaining = Math.max(0, Math.ceil((nextTestTime - Date.now()) / 1000));
+
+            if (remaining > 60) {
+                const minutes = Math.ceil(remaining / 60);
+                el.textContent = `Refresh in: ${minutes}m`;
+            } else {
+                el.textContent = `Refresh in: ${remaining}s`;
+            }
+        }
+
+        // Error handling
+        function showError(message) {
+            const el = document.getElementById('errorDisplay');
+            el.textContent = message;
+            el.style.display = 'block';
+        }
+
+        function hideError() {
+            document.getElementById('errorDisplay').style.display = 'none';
+        }
+    </script>
+</body>
+</html>

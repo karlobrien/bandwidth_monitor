@@ -1,10 +1,14 @@
 package web
 
 import (
+	"embed"
 	"encoding/json"
 	"net/http"
 	"strconv"
 )
+
+//go:embed templates/*
+var templates embed.FS
 
 type Result struct {
 	ID           int64    `json:"id"`
@@ -113,8 +117,19 @@ func (s *Server) handleTriggerTest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
-	// Will be implemented in Task 9
-	w.Write([]byte("Dashboard coming soon"))
+	if r.URL.Path != "/" {
+		http.NotFound(w, r)
+		return
+	}
+
+	content, err := templates.ReadFile("templates/dashboard.html")
+	if err != nil {
+		http.Error(w, "template not found", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/html")
+	w.Write(content)
 }
 
 func (s *Server) Start() error {
