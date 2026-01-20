@@ -1,0 +1,17 @@
+# Binaries
+bandwidth-monitor
+*.exe
+
+# Database
+*.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# Config (user-specific)
+config.yaml
+
+# OS
+.DS_Store
