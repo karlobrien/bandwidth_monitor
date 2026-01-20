@@ -73,5 +73,45 @@ func TestInsertAndGetResults(t *testing.T) {
 	}
 }
 
+func TestGetStats(t *testing.T) {
+	dbPath := "./test_bandwidth.db"
+	defer os.Remove(dbPath)
+
+	db, err := NewDB(dbPath)
+	if err != nil {
+		t.Fatalf("failed to create db: %v", err)
+	}
+	defer db.Close()
+
+	// Insert test data
+	speeds := []float64{90.0, 95.0, 100.0, 85.0, 92.0}
+	for _, s := range speeds {
+		db.Insert(&SpeedTestResult{DownloadMbps: floatPtr(s)})
+	}
+	// Insert one failure
+	db.Insert(&SpeedTestResult{Error: stringPtr("timeout")})
+
+	stats, err := db.GetStats()
+	if err != nil {
+		t.Fatalf("failed to get stats: %v", err)
+	}
+
+	if stats.TotalTests != 6 {
+		t.Errorf("expected 6 total tests, got %d", stats.TotalTests)
+	}
+	if stats.SuccessfulTests != 5 {
+		t.Errorf("expected 5 successful tests, got %d", stats.SuccessfulTests)
+	}
+	if stats.AvgDownloadMbps != 92.4 {
+		t.Errorf("expected avg 92.4, got %f", stats.AvgDownloadMbps)
+	}
+	if stats.MinDownloadMbps != 85.0 {
+		t.Errorf("expected min 85, got %f", stats.MinDownloadMbps)
+	}
+	if stats.MaxDownloadMbps != 100.0 {
+		t.Errorf("expected max 100, got %f", stats.MaxDownloadMbps)
+	}
+}
+
 func floatPtr(f float64) *float64 { return &f }
 func stringPtr(s string) *string  { return &s }

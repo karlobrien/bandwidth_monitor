@@ -67,6 +67,52 @@ func (d *DB) Insert(result *SpeedTestResult) error {
 	return err
 }
 
+type Stats struct {
+	TotalTests      int
+	SuccessfulTests int
+	AvgDownloadMbps float64
+	MinDownloadMbps float64
+	MaxDownloadMbps float64
+	AvgUploadMbps   float64
+	AvgLatencyMs    float64
+}
+
+func (d *DB) GetStats() (*Stats, error) {
+	var stats Stats
+
+	err := d.db.QueryRow(`SELECT COUNT(*) FROM speed_tests`).Scan(&stats.TotalTests)
+	if err != nil {
+		return nil, err
+	}
+
+	err = d.db.QueryRow(`SELECT COUNT(*) FROM speed_tests WHERE error IS NULL`).Scan(&stats.SuccessfulTests)
+	if err != nil {
+		return nil, err
+	}
+
+	row := d.db.QueryRow(`
+		SELECT
+			COALESCE(AVG(download_mbps), 0),
+			COALESCE(MIN(download_mbps), 0),
+			COALESCE(MAX(download_mbps), 0),
+			COALESCE(AVG(upload_mbps), 0),
+			COALESCE(AVG(latency_ms), 0)
+		FROM speed_tests WHERE error IS NULL
+	`)
+	err = row.Scan(
+		&stats.AvgDownloadMbps,
+		&stats.MinDownloadMbps,
+		&stats.MaxDownloadMbps,
+		&stats.AvgUploadMbps,
+		&stats.AvgLatencyMs,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return &stats, nil
+}
+
 func (d *DB) GetResults(limit, offset int) ([]SpeedTestResult, error) {
 	rows, err := d.db.Query(
 		`SELECT id, timestamp, download_mbps, upload_mbps, latency_ms, error
