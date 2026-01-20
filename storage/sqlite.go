@@ -2,9 +2,19 @@ package storage
 
 import (
 	"database/sql"
+	"time"
 
 	_ "github.com/mattn/go-sqlite3"
 )
+
+type SpeedTestResult struct {
+	ID           int64
+	Timestamp    time.Time
+	DownloadMbps *float64
+	UploadMbps   *float64
+	LatencyMs    *float64
+	Error        *string
+}
 
 type DB struct {
 	db *sql.DB
@@ -47,4 +57,35 @@ func createSchema(db *sql.DB) error {
 
 func (d *DB) Close() error {
 	return d.db.Close()
+}
+
+func (d *DB) Insert(result *SpeedTestResult) error {
+	_, err := d.db.Exec(
+		`INSERT INTO speed_tests (download_mbps, upload_mbps, latency_ms, error) VALUES (?, ?, ?, ?)`,
+		result.DownloadMbps, result.UploadMbps, result.LatencyMs, result.Error,
+	)
+	return err
+}
+
+func (d *DB) GetResults(limit, offset int) ([]SpeedTestResult, error) {
+	rows, err := d.db.Query(
+		`SELECT id, timestamp, download_mbps, upload_mbps, latency_ms, error
+		 FROM speed_tests ORDER BY timestamp DESC LIMIT ? OFFSET ?`,
+		limit, offset,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var results []SpeedTestResult
+	for rows.Next() {
+		var r SpeedTestResult
+		err := rows.Scan(&r.ID, &r.Timestamp, &r.DownloadMbps, &r.UploadMbps, &r.LatencyMs, &r.Error)
+		if err != nil {
+			return nil, err
+		}
+		results = append(results, r)
+	}
+	return results, rows.Err()
 }
