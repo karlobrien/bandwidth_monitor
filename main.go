@@ -8,11 +8,11 @@ import (
 	"syscall"
 	"time"
 
-	"bandwidth_monitor/config"
-	"bandwidth_monitor/scheduler"
-	"bandwidth_monitor/speedtest"
-	"bandwidth_monitor/storage"
-	"bandwidth_monitor/web"
+	"github.com/obrienk/bandwidth-monitor/config"
+	"github.com/obrienk/bandwidth-monitor/scheduler"
+	"github.com/obrienk/bandwidth-monitor/speedtest"
+	"github.com/obrienk/bandwidth-monitor/storage"
+	"github.com/obrienk/bandwidth-monitor/web"
 )
 
 // storeAdapter adapts storage.DB to the web.Store interface
@@ -86,6 +86,8 @@ func main() {
 		// Convert speedtest.Result to storage.SpeedTestResult
 		dbResult := &storage.SpeedTestResult{
 			DownloadMbps: result.DownloadMbps,
+			UploadMbps:   result.UploadMbps,
+			LatencyMs:    result.LatencyMs,
 			Error:        result.Error,
 		}
 
@@ -95,7 +97,8 @@ func main() {
 		}
 
 		if result.DownloadMbps != nil {
-			log.Printf("Speed test complete: %.2f Mbps", *result.DownloadMbps)
+			log.Printf("Speed test complete: Download=%.2f Mbps, Upload=%.2f Mbps, Latency=%.0f ms",
+				*result.DownloadMbps, *result.UploadMbps, *result.LatencyMs)
 		} else if result.Error != nil {
 			log.Printf("Speed test failed: %s", *result.Error)
 		}

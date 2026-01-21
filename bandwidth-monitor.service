@@ -1,0 +1,26 @@
+[Unit]
+Description=Bandwidth Monitor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=obrienk
+WorkingDirectory=/home/obrienk/bandwidth-monitor
+ExecStart=/home/obrienk/bandwidth-monitor/bandwidth-monitor
+Restart=always
+RestartSec=10
+
+# Environment configuration
+Environment=PORT=8080
+Environment=TEST_INTERVAL=1h
+Environment=DB_PATH=/home/obrienk/bandwidth-monitor/bandwidth.db
+Environment=RUN_ON_STARTUP=true
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=bandwidth-monitor
+
+[Install]
+WantedBy=multi-user.target

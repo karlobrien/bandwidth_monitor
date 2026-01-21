@@ -2,15 +2,15 @@ package speedtest
 
 import (
 	"context"
-	"errors"
-	"os/exec"
-	"regexp"
-	"strconv"
 	"time"
+
+	"github.com/showwin/speedtest-go/speedtest"
 )
 
 type Result struct {
 	DownloadMbps *float64
+	UploadMbps   *float64
+	LatencyMs    *float64
 	Error        *string
 }
 
@@ -18,35 +18,50 @@ func Run(timeout time.Duration) (*Result, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	// Try fast-cli (npm package) first, fall back to curl-based approach
-	cmd := exec.CommandContext(ctx, "fast", "--single-line")
-	output, err := cmd.CombinedOutput()
-
+	// Fetch server list
+	servers, err := speedtest.FetchServerListContext(ctx)
 	if err != nil {
-		// If fast-cli not available, try alternative
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			errStr := "timeout"
-			return &Result{Error: &errStr}, nil
-		}
-		errStr := err.Error()
+		errStr := "failed to fetch servers: " + err.Error()
 		return &Result{Error: &errStr}, nil
 	}
 
-	speed, err := parseSpeed(string(output))
-	if err != nil {
-		errStr := "failed to parse output: " + string(output)
+	if len(servers) == 0 {
+		errStr := "no servers available"
 		return &Result{Error: &errStr}, nil
 	}
 
-	return &Result{DownloadMbps: &speed}, nil
-}
+	// Use the first (closest) server
+	server := servers[0]
 
-var speedRegex = regexp.MustCompile(`(\d+\.?\d*)\s*Mbps`)
-
-func parseSpeed(output string) (float64, error) {
-	matches := speedRegex.FindStringSubmatch(output)
-	if len(matches) < 2 {
-		return 0, errors.New("no speed found in output")
+	// Run ping test
+	err = server.PingTestContext(ctx, nil)
+	if err != nil {
+		errStr := "ping test failed: " + err.Error()
+		return &Result{Error: &errStr}, nil
 	}
-	return strconv.ParseFloat(matches[1], 64)
+
+	// Run download test
+	err = server.DownloadTestContext(ctx)
+	if err != nil {
+		errStr := "download test failed: " + err.Error()
+		return &Result{Error: &errStr}, nil
+	}
+
+	// Run upload test
+	err = server.UploadTestContext(ctx)
+	if err != nil {
+		errStr := "upload test failed: " + err.Error()
+		return &Result{Error: &errStr}, nil
+	}
+
+	// Extract results (ByteRate.Mbps() converts to megabits per second)
+	downloadMbps := server.DLSpeed.Mbps()
+	uploadMbps := server.ULSpeed.Mbps()
+	latencyMs := float64(server.Latency.Milliseconds())
+
+	return &Result{
+		DownloadMbps: &downloadMbps,
+		UploadMbps:   &uploadMbps,
+		LatencyMs:    &latencyMs,
+	}, nil
 }
