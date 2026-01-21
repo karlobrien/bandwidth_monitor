@@ -1,7 +1,141 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"log"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"bandwidth_monitor/config"
+	"bandwidth_monitor/scheduler"
+	"bandwidth_monitor/speedtest"
+	"bandwidth_monitor/storage"
+	"bandwidth_monitor/web"
+)
+
+// storeAdapter adapts storage.DB to the web.Store interface
+type storeAdapter struct {
+	db *storage.DB
+}
+
+func (a *storeAdapter) GetResults(limit, offset int) ([]web.Result, error) {
+	results, err := a.db.GetResults(limit, offset)
+	if err != nil {
+		return nil, err
+	}
+
+	webResults := make([]web.Result, len(results))
+	for i, r := range results {
+		webResults[i] = web.Result{
+			ID:           r.ID,
+			Timestamp:    r.Timestamp.Format(time.RFC3339),
+			DownloadMbps: r.DownloadMbps,
+			UploadMbps:   r.UploadMbps,
+			LatencyMs:    r.LatencyMs,
+			Error:        r.Error,
+		}
+	}
+	return webResults, nil
+}
+
+func (a *storeAdapter) GetStats() (*web.Stats, error) {
+	stats, err := a.db.GetStats()
+	if err != nil {
+		return nil, err
+	}
+
+	return &web.Stats{
+		TotalTests:      stats.TotalTests,
+		SuccessfulTests: stats.SuccessfulTests,
+		AvgDownloadMbps: stats.AvgDownloadMbps,
+		MinDownloadMbps: stats.MinDownloadMbps,
+		MaxDownloadMbps: stats.MaxDownloadMbps,
+		AvgUploadMbps:   stats.AvgUploadMbps,
+		AvgLatencyMs:    stats.AvgLatencyMs,
+	}, nil
+}
 
 func main() {
-	fmt.Println("Bandwidth Monitor starting...")
+	log.SetFlags(log.LstdFlags | log.Lshortfile)
+	log.Println("Bandwidth Monitor starting...")
+
+	// Load configuration
+	cfg := config.Load()
+	log.Printf("Config: interval=%s, port=%d, db=%s, run_on_startup=%v",
+		cfg.TestInterval, cfg.Port, cfg.DBPath, cfg.RunOnStartup)
+
+	// Initialize database
+	db, err := storage.NewDB(cfg.DBPath)
+	if err != nil {
+		log.Fatalf("Failed to initialize database: %v", err)
+	}
+	defer db.Close()
+	log.Println("Database initialized")
+
+	// Create speed test runner function
+	runSpeedTest := func() {
+		log.Println("Running speed test...")
+		result, err := speedtest.Run(60 * time.Second)
+		if err != nil {
+			log.Printf("Speed test error: %v", err)
+			return
+		}
+
+		// Convert speedtest.Result to storage.SpeedTestResult
+		dbResult := &storage.SpeedTestResult{
+			DownloadMbps: result.DownloadMbps,
+			Error:        result.Error,
+		}
+
+		if err := db.Insert(dbResult); err != nil {
+			log.Printf("Failed to store result: %v", err)
+			return
+		}
+
+		if result.DownloadMbps != nil {
+			log.Printf("Speed test complete: %.2f Mbps", *result.DownloadMbps)
+		} else if result.Error != nil {
+			log.Printf("Speed test failed: %s", *result.Error)
+		}
+	}
+
+	// Create and start scheduler
+	sched := scheduler.New(cfg.TestInterval, runSpeedTest)
+	sched.Start()
+	defer sched.Stop()
+	log.Printf("Scheduler started (interval: %s)", cfg.TestInterval)
+
+	// Run initial test if configured
+	if cfg.RunOnStartup {
+		log.Println("Running startup speed test...")
+		go runSpeedTest()
+	}
+
+	// Create web server
+	adapter := &storeAdapter{db: db}
+	server := web.NewServer(adapter, sched.TriggerNow, cfg.Port)
+
+	// Setup graceful shutdown
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
+
+	// Start server in goroutine
+	serverErr := make(chan error, 1)
+	go func() {
+		log.Printf("Web server starting on port %d", cfg.Port)
+		serverErr <- server.Start()
+	}()
+
+	// Wait for shutdown signal or server error
+	select {
+	case sig := <-sigChan:
+		log.Printf("Received signal %v, shutting down...", sig)
+	case err := <-serverErr:
+		log.Printf("Server error: %v", err)
+	}
+
+	log.Println("Shutdown complete")
+	fmt.Println("Goodbye!")
 }
