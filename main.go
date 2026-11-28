@@ -19,11 +19,12 @@ import (
 
 // storeAdapter adapts storage.DB to the web.Store interface
 type storeAdapter struct {
-	db *storage.DB
+	db              *storage.DB
+	advertisedSpeed float64
 }
 
-func (a *storeAdapter) GetResults(limit, offset int) ([]web.Result, error) {
-	results, err := a.db.GetResults(limit, offset)
+func (a *storeAdapter) GetResults(since time.Time, limit, offset int) ([]web.Result, error) {
+	results, err := a.db.GetResults(since, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -56,6 +57,8 @@ func (a *storeAdapter) GetStats() (*web.Stats, error) {
 		MaxDownloadMbps: stats.MaxDownloadMbps,
 		AvgUploadMbps:   stats.AvgUploadMbps,
 		AvgLatencyMs:    stats.AvgLatencyMs,
+
+		AdvertisedSpeedMbps: a.advertisedSpeed,
 	}, nil
 }
 
@@ -133,7 +136,7 @@ func run() error {
 	}
 
 	// Create web server
-	adapter := &storeAdapter{db: db}
+	adapter := &storeAdapter{db: db, advertisedSpeed: cfg.AdvertisedSpeedMbps}
 	server := web.NewServer(adapter, sched.TriggerNow, net.JoinHostPort(cfg.BindAddr, strconv.Itoa(cfg.Port)))
 
 	// Setup graceful shutdown

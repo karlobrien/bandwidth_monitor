@@ -76,11 +76,13 @@ func (s *Scheduler) Stop() {
 	s.wg.Wait()
 }
 
-func (s *Scheduler) TriggerNow() {
+// TriggerNow queues a run. It reports false if one was already waiting.
+func (s *Scheduler) TriggerNow() bool {
 	select {
 	case s.trigger <- struct{}{}:
+		return true
 	default:
-		// Already triggered, skip
+		return false
 	}
 }
 

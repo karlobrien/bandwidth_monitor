@@ -43,14 +43,17 @@ type Stats struct {
 	MaxDownloadMbps float64 `json:"max_download_mbps"`
 	AvgUploadMbps   float64 `json:"avg_upload_mbps"`
 	AvgLatencyMs    float64 `json:"avg_latency_ms"`
+	// AdvertisedSpeedMbps is zero when not configured.
+	AdvertisedSpeedMbps float64 `json:"advertised_speed_mbps"`
 }
 
 type Store interface {
-	GetResults(limit, offset int) ([]Result, error)
+	GetResults(since time.Time, limit, offset int) ([]Result, error)
 	GetStats() (*Stats, error)
 }
 
-type TriggerFunc func()
+// TriggerFunc queues a test, reporting false if one was already waiting.
+type TriggerFunc func() bool
 
 type Server struct {
 	store   Store
@@ -114,7 +117,17 @@ func (s *Server) handleResults(w http.ResponseWriter, r *http.Request) {
 		offset = o
 	}
 
-	results, err := s.store.GetResults(limit, offset)
+	var since time.Time
+	if v := r.URL.Query().Get("since"); v != "" {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			http.Error(w, "since must be an RFC 3339 time", http.StatusBadRequest)
+			return
+		}
+		since = t
+	}
+
+	results, err := s.store.GetResults(since, limit, offset)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -151,15 +164,18 @@ func (s *Server) handleTriggerTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if s.trigger != nil {
-		s.trigger()
+	status := "queued"
+	if s.trigger != nil && !s.trigger() {
+		status = "already queued"
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-	w.Write([]byte(`{"status":"triggered"}`))
+	json.NewEncoder(w).Encode(map[string]string{"status": status})
 }
 
 // sameOrigin stops other websites from making a visitor's browser start tests.
+// It does not protect against DNS rebinding, where Origin and Host both match.
 // Browsers always send Origin on cross-origin POSTs; scripts such as curl send
 // none and are allowed.
 func sameOrigin(r *http.Request) bool {

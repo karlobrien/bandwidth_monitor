@@ -278,7 +278,7 @@
             <h1>Bandwidth Monitor</h1>
             <div class="header-info">
                 <span id="lastTest">Last test: --</span>
-                <span id="nextTest">Next test: --</span>
+                <span id="refreshIn">Refresh in: --</span>
                 <button class="btn" id="runTestBtn" onclick="triggerTest()">Run Test Now</button>
             </div>
         </header>
@@ -329,7 +329,7 @@
         <!-- Chart Section -->
         <div class="chart-section">
             <div class="chart-header">
-                <h2>Speed History</h2>
+                <h2 id="chartTitle">Speed History</h2>
                 <div class="time-filters">
                     <button class="time-btn active" data-range="24h" onclick="setTimeRange('24h')">24h</button>
                     <button class="time-btn" data-range="7d" onclick="setTimeRange('7d')">7d</button>
@@ -346,15 +346,21 @@
     <script>
         // Configuration
         const REFRESH_INTERVAL = 60000; // 60 seconds
-        const SPEED_THRESHOLD_GOOD = 50; // Mbps - green
-        const SPEED_THRESHOLD_OK = 25;   // Mbps - yellow (below this is red)
+        const MAX_RESULTS = 10000;       // server-side cap
+        const TEST_POLL_INTERVAL = 3000;
+        const TEST_WAIT_LIMIT = 150000;  // a running test plus a queued one
+        const RANGE_HOURS = { '24h': 24, '7d': 7 * 24, '30d': 30 * 24 };
 
         // State
         let currentTimeRange = '24h';
         let speedChart = null;
         let refreshTimer = null;
         let countdownTimer = null;
-        let nextTestTime = null;
+        let nextRefreshTime = null;
+        let resultsRequest = 0;
+        // Mbps - green at or above good, yellow at or above ok, otherwise red
+        let thresholds = { good: 50, ok: 25 };
+        let latestResult = null;
 
         // Initialize
         document.addEventListener('DOMContentLoaded', () => {
@@ -446,22 +452,43 @@
         async function fetchData() {
             try {
                 hideError();
-                await Promise.all([fetchResults(), fetchStats()]);
+                await Promise.all([fetchLatest(), fetchResults(), fetchStats()]);
             } catch (error) {
                 showError('Failed to fetch data: ' + error.message);
             }
         }
 
-        // Fetch results from API
-        async function fetchResults() {
-            const limit = getResultLimit();
-            const response = await fetch(`/api/results?limit=${limit}`);
+        // The newest result, whatever range the chart is showing
+        async function fetchLatest() {
+            const response = await fetch('/api/results?limit=1');
             if (!response.ok) throw new Error('Failed to fetch results');
 
             const results = await response.json();
+            latestResult = results[0] || null;
             updateCurrentSpeed(results);
-            updateChart(results);
             updateLastTestTime(results);
+            return latestResult;
+        }
+
+        // Fetch the chart's results from API
+        async function fetchResults() {
+            const request = ++resultsRequest;
+            let url = `/api/results?limit=${MAX_RESULTS}`;
+            const hours = RANGE_HOURS[currentTimeRange];
+            if (hours) {
+                url += `&since=${new Date(Date.now() - hours * 3600000).toISOString()}`;
+            }
+
+            const response = await fetch(url);
+            if (!response.ok) throw new Error('Failed to fetch results');
+
+            const results = await response.json();
+            // A newer request has been made since, so this answer is stale
+            if (request !== resultsRequest) return;
+            updateChart(results);
+            document.getElementById('chartTitle').textContent = results.length < MAX_RESULTS
+                ? 'Speed History'
+                : `Speed History (latest ${MAX_RESULTS} tests only)`;
         }
 
         // Fetch stats from API
@@ -470,42 +497,14 @@
             if (!response.ok) throw new Error('Failed to fetch stats');
 
             const stats = await response.json();
+            if (stats.advertised_speed_mbps > 0) {
+                thresholds = {
+                    good: stats.advertised_speed_mbps * 0.8,
+                    ok: stats.advertised_speed_mbps * 0.5
+                };
+                if (latestResult) updateCurrentSpeed([latestResult]);
+            }
             updateStats(stats);
-        }
-
-        // Get result limit based on time range
-        function getResultLimit() {
-            switch (currentTimeRange) {
-                case '24h': return 24;  // Assuming hourly tests
-                case '7d': return 168;
-                case '30d': return 720;
-                case 'all': return 10000;
-                default: return 100;
-            }
-        }
-
-        // Filter results based on time range
-        function filterResultsByTimeRange(results) {
-            if (currentTimeRange === 'all') return results;
-
-            const now = new Date();
-            let cutoff;
-
-            switch (currentTimeRange) {
-                case '24h':
-                    cutoff = new Date(now - 24 * 60 * 60 * 1000);
-                    break;
-                case '7d':
-                    cutoff = new Date(now - 7 * 24 * 60 * 60 * 1000);
-                    break;
-                case '30d':
-                    cutoff = new Date(now - 30 * 24 * 60 * 60 * 1000);
-                    break;
-                default:
-                    return results;
-            }
-
-            return results.filter(r => new Date(r.timestamp) >= cutoff);
         }
 
         // Update current speed display
@@ -524,9 +523,9 @@
 
                 // Set indicator color
                 indicatorEl.className = 'speed-indicator';
-                if (download >= SPEED_THRESHOLD_GOOD) {
+                if (download >= thresholds.good) {
                     indicatorEl.classList.add('green');
-                } else if (download >= SPEED_THRESHOLD_OK) {
+                } else if (download >= thresholds.ok) {
                     indicatorEl.classList.add('yellow');
                 } else {
                     indicatorEl.classList.add('red');
@@ -567,9 +566,8 @@
         function updateChart(results) {
             if (!results || !speedChart) return;
 
-            const filtered = filterResultsByTimeRange(results);
             // Reverse to show oldest first (left to right)
-            const sorted = [...filtered].reverse();
+            const sorted = [...results].reverse();
 
             const labels = sorted.map(r => formatChartDate(r.timestamp));
             const downloadData = sorted.map(r => r.download_mbps);
@@ -628,27 +626,33 @@
             });
 
             // Refetch data for new range
-            fetchResults();
+            hideError();
+            fetchResults().catch(error => showError('Failed to fetch data: ' + error.message));
         }
 
-        // Trigger manual test
+        // Trigger manual test and wait for its result to appear
         async function triggerTest() {
             const btn = document.getElementById('runTestBtn');
             btn.disabled = true;
             btn.textContent = 'Running...';
+            hideError();
 
             try {
+                const previous = await fetchLatest();
                 const response = await fetch('/api/test', { method: 'POST' });
                 if (!response.ok) throw new Error((await response.text()).trim() || response.statusText);
 
-                // Wait a bit then refresh
-                setTimeout(() => {
-                    fetchData();
-                    btn.disabled = false;
-                    btn.textContent = 'Run Test Now';
-                }, 3000);
+                const deadline = Date.now() + TEST_WAIT_LIMIT;
+                let latest = previous;
+                while (latest?.id === previous?.id) {
+                    if (Date.now() > deadline) throw new Error('no result yet, check the server logs');
+                    await new Promise(resolve => setTimeout(resolve, TEST_POLL_INTERVAL));
+                    latest = await fetchLatest();
+                }
+                await fetchData();
             } catch (error) {
-                showError('Failed to trigger test: ' + error.message);
+                showError('Failed to run test: ' + error.message);
+            } finally {
                 btn.disabled = false;
                 btn.textContent = 'Run Test Now';
             }
@@ -660,7 +664,7 @@
             if (refreshTimer) clearInterval(refreshTimer);
             if (countdownTimer) clearInterval(countdownTimer);
 
-            nextTestTime = Date.now() + REFRESH_INTERVAL;
+            nextRefreshTime = Date.now() + REFRESH_INTERVAL;
 
             // Update countdown display
             countdownTimer = setInterval(updateCountdown, 1000);
@@ -669,13 +673,13 @@
             // Refresh data
             refreshTimer = setInterval(() => {
                 fetchData();
-                nextTestTime = Date.now() + REFRESH_INTERVAL;
+                nextRefreshTime = Date.now() + REFRESH_INTERVAL;
             }, REFRESH_INTERVAL);
         }
 
         function updateCountdown() {
-            const el = document.getElementById('nextTest');
-            const remaining = Math.max(0, Math.ceil((nextTestTime - Date.now()) / 1000));
+            const el = document.getElementById('refreshIn');
+            const remaining = Math.max(0, Math.ceil((nextRefreshTime - Date.now()) / 1000));
 
             if (remaining > 60) {
                 const minutes = Math.ceil(remaining / 60);
