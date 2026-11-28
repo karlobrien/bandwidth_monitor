@@ -142,6 +142,7 @@ CMD ["./bandwidth-monitor"]
 Mount a named volume so history survives replacing the container:
 
 ```bash
+docker build -t bandwidth-monitor .   # with the above saved as Dockerfile
 docker run -d -p 8080:8080 -v bandwidth-data:/data --stop-timeout 30 bandwidth-monitor
 ```
 
