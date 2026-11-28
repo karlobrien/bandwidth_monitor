@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -89,5 +90,23 @@ func TestChartIsServedLocally(t *testing.T) {
 	w := serve(srv, "GET", "/static/chart.umd.js", "")
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Chart.js v4.4.1") {
 		t.Errorf("chart not served: %d", w.Code)
+	}
+}
+
+type failingStore struct{ mockStore }
+
+func (f *failingStore) GetStats() (*Stats, error) {
+	return nil, errors.New("secret path /var/db")
+}
+
+func TestStatsEndpoint(t *testing.T) {
+	ok := serve(NewServer(&mockStore{}, nil, ":8080"), "GET", "/api/stats", "")
+	if ok.Code != http.StatusOK || !strings.Contains(ok.Body.String(), `"total_tests":0`) {
+		t.Errorf("unexpected response: %d %s", ok.Code, ok.Body)
+	}
+
+	failed := serve(NewServer(&failingStore{}, nil, ":8080"), "GET", "/api/stats", "")
+	if failed.Code != http.StatusInternalServerError || strings.Contains(failed.Body.String(), "secret") {
+		t.Errorf("database error leaked: %d %s", failed.Code, failed.Body)
 	}
 }

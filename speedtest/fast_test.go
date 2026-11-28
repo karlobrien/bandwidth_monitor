@@ -2,13 +2,14 @@ package speedtest
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 )
 
 func TestRunSpeedTest(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
+	if os.Getenv("SPEEDTEST_INTEGRATION") == "" {
+		t.Skip("set SPEEDTEST_INTEGRATION=1 to run a real speed test")
 	}
 
 	result, err := Run(context.Background(), 120*time.Second)
