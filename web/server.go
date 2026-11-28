@@ -4,12 +4,27 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"log"
 	"net/http"
+	"net/url"
 	"strconv"
+	"sync"
+	"time"
 )
 
 //go:embed templates/*
 var templates embed.FS
+
+// static holds a vendored copy of Chart.js 4.4.1, so the dashboard works
+// without an internet connection.
+//
+//go:embed static/*
+var static embed.FS
+
+const (
+	maxResults      = 10000
+	triggerCooldown = time.Minute
+)
 
 type Result struct {
 	ID           int64    `json:"id"`
@@ -21,35 +36,39 @@ type Result struct {
 }
 
 type Stats struct {
-	TotalTests       int     `json:"total_tests"`
-	SuccessfulTests  int     `json:"successful_tests"`
-	AvgDownloadMbps  float64 `json:"avg_download_mbps"`
-	MinDownloadMbps  float64 `json:"min_download_mbps"`
-	MaxDownloadMbps  float64 `json:"max_download_mbps"`
-	AvgUploadMbps    float64 `json:"avg_upload_mbps"`
-	AvgLatencyMs     float64 `json:"avg_latency_ms"`
+	TotalTests      int     `json:"total_tests"`
+	SuccessfulTests int     `json:"successful_tests"`
+	AvgDownloadMbps float64 `json:"avg_download_mbps"`
+	MinDownloadMbps float64 `json:"min_download_mbps"`
+	MaxDownloadMbps float64 `json:"max_download_mbps"`
+	AvgUploadMbps   float64 `json:"avg_upload_mbps"`
+	AvgLatencyMs    float64 `json:"avg_latency_ms"`
+	// AdvertisedSpeedMbps is zero when not configured.
+	AdvertisedSpeedMbps float64 `json:"advertised_speed_mbps"`
 }
 
 type Store interface {
-	GetResults(limit, offset int) ([]Result, error)
+	GetResults(since time.Time, limit, offset int) ([]Result, error)
 	GetStats() (*Stats, error)
 }
 
-type TriggerFunc func()
+// TriggerFunc queues a test, reporting false if one was already waiting.
+type TriggerFunc func() bool
 
 type Server struct {
 	store   Store
 	trigger TriggerFunc
-	port    int
 	handler http.Handler
 	http    *http.Server
+
+	mu          sync.Mutex
+	lastTrigger time.Time
 }
 
-func NewServer(store Store, trigger TriggerFunc, port int) *Server {
+func NewServer(store Store, trigger TriggerFunc, addr string) *Server {
 	s := &Server{
 		store:   store,
 		trigger: trigger,
-		port:    port,
 	}
 
 	mux := http.NewServeMux()
@@ -57,10 +76,18 @@ func NewServer(store Store, trigger TriggerFunc, port int) *Server {
 	mux.HandleFunc("/api/results", s.handleResults)
 	mux.HandleFunc("/api/stats", s.handleStats)
 	mux.HandleFunc("/api/test", s.handleTriggerTest)
+	mux.Handle("/static/", http.FileServer(http.FS(static)))
 	mux.HandleFunc("/", s.handleDashboard)
 
 	s.handler = mux
-	s.http = &http.Server{Addr: ":" + strconv.Itoa(port), Handler: mux}
+	s.http = &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       time.Minute,
+	}
 	return s
 }
 
@@ -74,19 +101,35 @@ func (s *Server) handleResults(w http.ResponseWriter, r *http.Request) {
 	offset := 0
 
 	if v := r.URL.Query().Get("limit"); v != "" {
-		if l, err := strconv.Atoi(v); err == nil {
-			limit = l
+		l, err := strconv.Atoi(v)
+		if err != nil || l < 1 {
+			http.Error(w, "limit must be a positive number", http.StatusBadRequest)
+			return
 		}
+		limit = min(l, maxResults)
 	}
 	if v := r.URL.Query().Get("offset"); v != "" {
-		if o, err := strconv.Atoi(v); err == nil {
-			offset = o
+		o, err := strconv.Atoi(v)
+		if err != nil || o < 0 {
+			http.Error(w, "offset must not be negative", http.StatusBadRequest)
+			return
 		}
+		offset = o
 	}
 
-	results, err := s.store.GetResults(limit, offset)
+	var since time.Time
+	if v := r.URL.Query().Get("since"); v != "" {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			http.Error(w, "since must be an RFC 3339 time", http.StatusBadRequest)
+			return
+		}
+		since = t
+	}
+
+	results, err := s.store.GetResults(since, limit, offset)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		internalError(w, err)
 		return
 	}
 
@@ -97,7 +140,7 @@ func (s *Server) handleResults(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	stats, err := s.store.GetStats()
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		internalError(w, err)
 		return
 	}
 
@@ -111,12 +154,52 @@ func (s *Server) handleTriggerTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if s.trigger != nil {
-		s.trigger()
+	if !sameOrigin(r) {
+		http.Error(w, "cross-origin request refused", http.StatusForbidden)
+		return
+	}
+	if !s.allowTrigger() {
+		w.Header().Set("Retry-After", strconv.Itoa(int(triggerCooldown.Seconds())))
+		http.Error(w, "a test was requested less than a minute ago", http.StatusTooManyRequests)
+		return
 	}
 
+	status := "queued"
+	if s.trigger != nil && !s.trigger() {
+		status = "already queued"
+	}
+
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-	w.Write([]byte(`{"status":"triggered"}`))
+	json.NewEncoder(w).Encode(map[string]string{"status": status})
+}
+
+// sameOrigin stops other websites from making a visitor's browser start tests.
+// It does not protect against DNS rebinding, where Origin and Host both match.
+// Browsers always send Origin on cross-origin POSTs; scripts such as curl send
+// none and are allowed.
+func sameOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	return err == nil && u.Host == r.Host
+}
+
+func (s *Server) allowTrigger() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.lastTrigger.IsZero() && time.Since(s.lastTrigger) < triggerCooldown {
+		return false
+	}
+	s.lastTrigger = time.Now()
+	return true
+}
+
+func internalError(w http.ResponseWriter, err error) {
+	log.Printf("Request failed: %v", err)
+	http.Error(w, "internal server error", http.StatusInternalServerError)
 }
 
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {

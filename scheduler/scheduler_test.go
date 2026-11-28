@@ -7,43 +7,47 @@ import (
 	"time"
 )
 
-func TestScheduler(t *testing.T) {
-	var count int32
-
-	testFunc := func(context.Context) {
-		atomic.AddInt32(&count, 1)
-	}
-
-	s := New(50*time.Millisecond, testFunc)
-	s.Start()
-
-	time.Sleep(130 * time.Millisecond)
-	s.Stop()
-
-	// Should have run 2-3 times in 130ms with 50ms interval
-	c := atomic.LoadInt32(&count)
-	if c < 2 || c > 3 {
-		t.Errorf("expected 2-3 runs, got %d", c)
+// waitFor fails the test unless n runs are reported, allowing for a slow machine.
+func waitFor(t *testing.T, runs <-chan struct{}, n int) {
+	t.Helper()
+	for i := 0; i < n; i++ {
+		select {
+		case <-runs:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("expected %d runs, got %d", n, i)
+		}
 	}
 }
 
-func TestTriggerNow(t *testing.T) {
-	var count int32
-
-	testFunc := func(context.Context) {
-		atomic.AddInt32(&count, 1)
-	}
-
-	s := New(time.Hour, testFunc) // Long interval
+func TestScheduler(t *testing.T) {
+	runs := make(chan struct{}, 100)
+	s := New(10*time.Millisecond, func(context.Context) { runs <- struct{}{} })
 	s.Start()
 	defer s.Stop()
 
-	s.TriggerNow()
-	time.Sleep(10 * time.Millisecond)
+	waitFor(t, runs, 3)
+}
 
-	c := atomic.LoadInt32(&count)
-	if c != 1 {
-		t.Errorf("expected 1 run after trigger, got %d", c)
+func TestTriggerNow(t *testing.T) {
+	runs := make(chan struct{}, 1)
+	s := New(time.Hour, func(context.Context) { runs <- struct{}{} }) // Long interval
+	s.Start()
+	defer s.Stop()
+
+	if !s.TriggerNow() {
+		t.Fatal("expected the run to be queued")
+	}
+	waitFor(t, runs, 1)
+}
+
+func TestTriggerNowWhenAlreadyQueued(t *testing.T) {
+	s := New(time.Hour, func(context.Context) {}) // not started, so nothing drains
+
+	if !s.TriggerNow() {
+		t.Error("expected the first run to be queued")
+	}
+	if s.TriggerNow() {
+		t.Error("expected the second run to be refused")
 	}
 }
 

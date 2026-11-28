@@ -115,11 +115,13 @@ func (d *DB) GetStats() (*Stats, error) {
 	return &stats, nil
 }
 
-func (d *DB) GetResults(limit, offset int) ([]SpeedTestResult, error) {
+// GetResults returns results newest first. A zero since returns all of them.
+func (d *DB) GetResults(since time.Time, limit, offset int) ([]SpeedTestResult, error) {
 	rows, err := d.db.Query(
 		`SELECT id, timestamp, download_mbps, upload_mbps, latency_ms, error
-		 FROM speed_tests ORDER BY timestamp DESC LIMIT ? OFFSET ?`,
-		limit, offset,
+		 FROM speed_tests WHERE timestamp >= ? ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?`,
+		// matches the text format written by CURRENT_TIMESTAMP
+		since.UTC().Format(time.DateTime), limit, offset,
 	)
 	if err != nil {
 		return nil, err
