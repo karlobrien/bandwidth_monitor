@@ -2,8 +2,8 @@ package speedtest
 
 import (
 	"context"
+	"errors"
 	"log"
-	"sort"
 	"time"
 
 	"github.com/showwin/speedtest-go/speedtest"
@@ -16,6 +16,43 @@ type Result struct {
 	Error        *string
 	ServerName   string
 	ServerID     string
+}
+
+// pickServer pings each candidate and returns the reachable one with the lowest
+// latency. The library marks a failed ping with a latency of -1, so those must be
+// discarded rather than sorted.
+func pickServer(ctx context.Context, candidates []*speedtest.Server, ping func(context.Context, *speedtest.Server) error) (*speedtest.Server, error) {
+	var best *speedtest.Server
+	for _, s := range candidates {
+		if err := ping(ctx, s); err != nil {
+			log.Printf("  Server %s (%s): ping failed: %v", s.Name, s.ID, err)
+			continue
+		}
+		log.Printf("  Server %s (%s): %v", s.Name, s.ID, s.Latency)
+		if s.Latency > 0 && (best == nil || s.Latency < best.Latency) {
+			best = s
+		}
+	}
+	if best == nil {
+		return nil, errors.New("no reachable servers")
+	}
+	return best, nil
+}
+
+// checkPhase reports whether a download or upload phase produced a usable
+// measurement. The library returns a nil error even when every request fails or
+// the context expires, so the context and the rate have to be checked too.
+func checkPhase(ctx context.Context, err error, rate speedtest.ByteRate) error {
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if rate <= 0 {
+		return errors.New("no data transferred")
+	}
+	return nil
 }
 
 func Run(timeout time.Duration) (*Result, error) {
@@ -44,25 +81,21 @@ func Run(timeout time.Duration) (*Result, error) {
 	}
 
 	log.Printf("Testing latency on %d servers...", testCount)
-	for i := 0; i < testCount; i++ {
-		servers[i].PingTestContext(ctx, nil)
-		log.Printf("  Server %s (%s): %v", servers[i].Name, servers[i].ID, servers[i].Latency)
+	server, err := pickServer(ctx, servers[:testCount], func(ctx context.Context, s *speedtest.Server) error {
+		return s.PingTestContext(ctx, nil)
+	})
+	if err != nil {
+		errStr := err.Error()
+		return &Result{Error: &errStr}, nil
 	}
 
-	// Sort tested servers by latency and pick the best
-	testedServers := servers[:testCount]
-	sort.Slice(testedServers, func(i, j int) bool {
-		return testedServers[i].Latency < testedServers[j].Latency
-	})
-
-	server := testedServers[0]
 	log.Printf("Selected server: %s (%s, %s) - Latency: %v",
 		server.Name, server.Sponsor, server.ID, server.Latency)
 
 	// Run download test
 	log.Println("Running download test...")
 	err = server.DownloadTestContext(ctx)
-	if err != nil {
+	if err = checkPhase(ctx, err, server.DLSpeed); err != nil {
 		errStr := "download test failed: " + err.Error()
 		return &Result{Error: &errStr, ServerName: server.Name, ServerID: server.ID}, nil
 	}
@@ -71,16 +104,11 @@ func Run(timeout time.Duration) (*Result, error) {
 	// Run upload test
 	log.Println("Running upload test...")
 	err = server.UploadTestContext(ctx)
-	if err != nil {
+	if err = checkPhase(ctx, err, server.ULSpeed); err != nil {
 		errStr := "upload test failed: " + err.Error()
 		return &Result{Error: &errStr, ServerName: server.Name, ServerID: server.ID}, nil
 	}
 	log.Printf("Upload: %.2f Mbps", server.ULSpeed.Mbps())
-
-	// Validate results
-	if !server.CheckResultValid() {
-		log.Println("Warning: Speed test results may not be valid")
-	}
 
 	// Extract results
 	downloadMbps := server.DLSpeed.Mbps()
