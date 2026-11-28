@@ -21,7 +21,9 @@ type DB struct {
 }
 
 func NewDB(path string) (*DB, error) {
-	db, err := sql.Open("sqlite", path)
+	// WAL lets the dashboard read while a result is being written, and the busy
+	// timeout makes a blocked writer wait instead of failing.
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
 	if err != nil {
 		return nil, err
 	}

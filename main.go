@@ -1,9 +1,9 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
-	"os"
 	"os/signal"
 	"syscall"
 	"time"
@@ -58,26 +58,40 @@ func (a *storeAdapter) GetStats() (*web.Stats, error) {
 }
 
 func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
 	log.SetFlags(log.LstdFlags | log.Lshortfile)
 	log.Println("Bandwidth Monitor starting...")
 
 	// Load configuration
-	cfg := config.Load()
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("invalid configuration: %w", err)
+	}
 	log.Printf("Config: interval=%s, port=%d, db=%s, run_on_startup=%v",
 		cfg.TestInterval, cfg.Port, cfg.DBPath, cfg.RunOnStartup)
 
 	// Initialize database
 	db, err := storage.NewDB(cfg.DBPath)
 	if err != nil {
-		log.Fatalf("Failed to initialize database: %v", err)
+		return fmt.Errorf("failed to initialize database: %w", err)
 	}
 	defer db.Close()
 	log.Println("Database initialized")
 
 	// Create speed test runner function
-	runSpeedTest := func() {
+	runSpeedTest := func(ctx context.Context) {
 		log.Println("Running speed test...")
-		result, err := speedtest.Run(60 * time.Second)
+		result, err := speedtest.Run(ctx, 60*time.Second)
+		// A test interrupted by shutdown says nothing about the connection.
+		if ctx.Err() != nil {
+			log.Println("Speed test cancelled")
+			return
+		}
 		if err != nil {
 			log.Printf("Speed test error: %v", err)
 			return
@@ -112,8 +126,8 @@ func main() {
 
 	// Run initial test if configured
 	if cfg.RunOnStartup {
-		log.Println("Running startup speed test...")
-		go runSpeedTest()
+		log.Println("Queueing startup speed test...")
+		sched.TriggerNow()
 	}
 
 	// Create web server
@@ -121,8 +135,8 @@ func main() {
 	server := web.NewServer(adapter, sched.TriggerNow, cfg.Port)
 
 	// Setup graceful shutdown
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
+	sigCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stopSignals()
 
 	// Start server in goroutine
 	serverErr := make(chan error, 1)
@@ -133,12 +147,20 @@ func main() {
 
 	// Wait for shutdown signal or server error
 	select {
-	case sig := <-sigChan:
-		log.Printf("Received signal %v, shutting down...", sig)
+	case <-sigCtx.Done():
+		log.Println("Received signal, shutting down...")
 	case err := <-serverErr:
-		log.Printf("Server error: %v", err)
+		return fmt.Errorf("server error: %w", err)
 	}
+	stopSignals() // a second signal now kills the process
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		log.Printf("Server shutdown: %v", err)
+	}
+	sched.Stop() // cancels any running test before the database is closed
 
 	log.Println("Shutdown complete")
-	fmt.Println("Goodbye!")
+	return nil
 }

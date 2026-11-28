@@ -1,13 +1,12 @@
 package storage
 
 import (
-	"os"
+	"path/filepath"
 	"testing"
 )
 
 func TestNewDB(t *testing.T) {
-	dbPath := "./test_bandwidth.db"
-	defer os.Remove(dbPath)
+	dbPath := filepath.Join(t.TempDir(), "test.db")
 
 	db, err := NewDB(dbPath)
 	if err != nil {
@@ -23,8 +22,7 @@ func TestNewDB(t *testing.T) {
 }
 
 func TestInsertAndGetResults(t *testing.T) {
-	dbPath := "./test_bandwidth.db"
-	defer os.Remove(dbPath)
+	dbPath := filepath.Join(t.TempDir(), "test.db")
 
 	db, err := NewDB(dbPath)
 	if err != nil {
@@ -74,8 +72,7 @@ func TestInsertAndGetResults(t *testing.T) {
 }
 
 func TestGetStats(t *testing.T) {
-	dbPath := "./test_bandwidth.db"
-	defer os.Remove(dbPath)
+	dbPath := filepath.Join(t.TempDir(), "test.db")
 
 	db, err := NewDB(dbPath)
 	if err != nil {
@@ -115,3 +112,23 @@ func TestGetStats(t *testing.T) {
 
 func floatPtr(f float64) *float64 { return &f }
 func stringPtr(s string) *string  { return &s }
+
+func TestConnectionPragmas(t *testing.T) {
+	db, err := NewDB(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("failed to create db: %v", err)
+	}
+	defer db.Close()
+
+	var mode string
+	var timeout int
+	if err := db.db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.db.QueryRow("PRAGMA busy_timeout").Scan(&timeout); err != nil {
+		t.Fatal(err)
+	}
+	if mode != "wal" || timeout != 5000 {
+		t.Errorf("expected wal/5000, got %s/%d", mode, timeout)
+	}
+}

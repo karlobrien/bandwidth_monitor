@@ -1,6 +1,7 @@
 package speedtest
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -10,7 +11,7 @@ func TestRunSpeedTest(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	result, err := Run(120 * time.Second)
+	result, err := Run(context.Background(), 120*time.Second)
 	if err != nil {
 		t.Fatalf("speed test failed: %v", err)
 	}

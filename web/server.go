@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"net/http"
@@ -41,6 +42,7 @@ type Server struct {
 	trigger TriggerFunc
 	port    int
 	handler http.Handler
+	http    *http.Server
 }
 
 func NewServer(store Store, trigger TriggerFunc, port int) *Server {
@@ -58,6 +60,7 @@ func NewServer(store Store, trigger TriggerFunc, port int) *Server {
 	mux.HandleFunc("/", s.handleDashboard)
 
 	s.handler = mux
+	s.http = &http.Server{Addr: ":" + strconv.Itoa(port), Handler: mux}
 	return s
 }
 
@@ -133,5 +136,10 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) Start() error {
-	return http.ListenAndServe(":"+strconv.Itoa(s.port), s.handler)
+	return s.http.ListenAndServe()
+}
+
+// Shutdown stops accepting requests and waits for in-flight ones to finish.
+func (s *Server) Shutdown(ctx context.Context) error {
+	return s.http.Shutdown(ctx)
 }
