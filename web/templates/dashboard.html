@@ -329,7 +329,7 @@
         <!-- Chart Section -->
         <div class="chart-section">
             <div class="chart-header">
-                <h2>Speed History</h2>
+                <h2 id="chartTitle">Speed History</h2>
                 <div class="time-filters">
                     <button class="time-btn active" data-range="24h" onclick="setTimeRange('24h')">24h</button>
                     <button class="time-btn" data-range="7d" onclick="setTimeRange('7d')">7d</button>
@@ -486,6 +486,9 @@
             // A newer request has been made since, so this answer is stale
             if (request !== resultsRequest) return;
             updateChart(results);
+            document.getElementById('chartTitle').textContent = results.length < MAX_RESULTS
+                ? 'Speed History'
+                : `Speed History (latest ${MAX_RESULTS} tests only)`;
         }
 
         // Fetch stats from API
