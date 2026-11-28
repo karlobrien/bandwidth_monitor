@@ -175,6 +175,7 @@ func (s *Server) handleTriggerTest(w http.ResponseWriter, r *http.Request) {
 }
 
 // sameOrigin stops other websites from making a visitor's browser start tests.
+// It does not protect against DNS rebinding, where Origin and Host both match.
 // Browsers always send Origin on cross-origin POSTs; scripts such as curl send
 // none and are allowed.
 func sameOrigin(r *http.Request) bool {

@@ -17,6 +17,13 @@ Environment=TEST_INTERVAL=1h
 Environment=DB_PATH=/home/obrienk/bandwidth-monitor/bandwidth.db
 Environment=RUN_ON_STARTUP=true
 
+# Sandboxing: only the install directory is writable
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/obrienk/bandwidth-monitor
+
 # Logging
 StandardOutput=journal
 StandardError=journal

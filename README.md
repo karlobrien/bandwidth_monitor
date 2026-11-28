@@ -46,7 +46,9 @@ Configuration is done via environment variables:
 | `TEST_INTERVAL` | `1h` | Time between speed tests (e.g., `30m`, `2h`) |
 | `DB_PATH` | `./bandwidth.db` | SQLite database file path |
 | `RUN_ON_STARTUP` | `true` | Run a speed test immediately on startup |
-| `ADVERTISED_SPEED_MBPS` | - | Your expected speed for comparison |
+| `ADVERTISED_SPEED_MBPS` | - | Your expected download speed. The dashboard shows green from 80% of it and yellow from 50% (without it: 50 and 25 Mbps) |
+
+Invalid values stop the application at startup. `TEST_INTERVAL` must be at least `1m`.
 
 Example:
 ```bash
@@ -61,12 +63,13 @@ TEST_INTERVAL=30m PORT=3000 ./bandwidth-monitor
 | `/health` | GET | Health check (returns `ok`) |
 | `/api/results` | GET | Speed test results (JSON) |
 | `/api/stats` | GET | Aggregate statistics (JSON) |
-| `/api/test` | POST | Trigger an immediate speed test |
+| `/api/test` | POST | Queue an immediate speed test (at most one a minute; cross-origin browser requests are refused) |
 
 ### Query Parameters
 
 **GET /api/results**
-- `limit` - Number of results to return (default: 100)
+- `limit` - Number of results to return (default: 100, maximum: 10000)
+- `since` - Only results at or after this RFC 3339 time, e.g. `2026-01-02T03:04:05Z`
 - `offset` - Pagination offset (default: 0)
 
 ### Example API Usage
@@ -84,6 +87,12 @@ curl -X POST http://localhost:8080/api/test
 
 ## Deployment
 
+### Security
+
+The dashboard and API have no authentication, so only expose them to networks you trust. If you put them behind a reverse proxy, keep the original `Host` header (nginx: `proxy_set_header Host $http_host;`), or "Run Test Now" is refused.
+
+Stopping the application during a speed test can take around 15 seconds.
+
 ### Raspberry Pi with systemd
 
 1. Copy the binary to your Pi:
@@ -95,6 +104,8 @@ scp bandwidth-monitor-arm64 user@pi:~/bandwidth-monitor/bandwidth-monitor
 ```bash
 scp bandwidth-monitor.service user@pi:~/
 ```
+
+Before copying it, change `User=` and the `/home/obrienk` paths in the service file to match your Pi.
 
 3. On the Pi, install and enable the service:
 ```bash
@@ -114,7 +125,7 @@ journalctl -u bandwidth-monitor -f
 ### Docker (optional)
 
 ```dockerfile
-FROM golang:1.21-alpine AS builder
+FROM golang:1.24-alpine AS builder
 WORKDIR /app
 COPY . .
 RUN CGO_ENABLED=0 go build -o bandwidth-monitor .
@@ -122,8 +133,16 @@ RUN CGO_ENABLED=0 go build -o bandwidth-monitor .
 FROM alpine:latest
 WORKDIR /app
 COPY --from=builder /app/bandwidth-monitor .
+ENV DB_PATH=/data/bandwidth.db
+VOLUME /data
 EXPOSE 8080
 CMD ["./bandwidth-monitor"]
+```
+
+Mount a named volume so history survives replacing the container:
+
+```bash
+docker run -d -p 8080:8080 -v bandwidth-data:/data --stop-timeout 30 bandwidth-monitor
 ```
 
 ## Architecture
@@ -136,7 +155,8 @@ bandwidth_monitor/
 ├── scheduler/           # Periodic test scheduling
 ├── storage/             # SQLite database operations
 └── web/                 # HTTP server and dashboard
-    └── templates/       # HTML dashboard template
+    ├── templates/       # HTML dashboard template
+    └── static/          # Vendored Chart.js
 ```
 
 ## How It Works
@@ -146,6 +166,13 @@ bandwidth_monitor/
 3. Each test selects the best server from 5 candidates based on latency
 4. Results (download, upload, latency) are stored in the database
 5. The web dashboard fetches and displays data via the REST API
+
+## Tests
+
+```bash
+go test ./...                              # offline
+SPEEDTEST_INTEGRATION=1 go test ./speedtest # runs a real speed test
+```
 
 ## Tech Stack
 
