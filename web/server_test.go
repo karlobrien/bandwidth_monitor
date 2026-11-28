@@ -5,11 +5,12 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 type mockStore struct{}
 
-func (m *mockStore) GetResults(limit, offset int) ([]Result, error) {
+func (m *mockStore) GetResults(since time.Time, limit, offset int) ([]Result, error) {
 	return []Result{}, nil
 }
 
@@ -42,7 +43,7 @@ func serve(s *Server, method, target, origin string) *httptest.ResponseRecorder 
 
 func TestTriggerProtection(t *testing.T) {
 	calls := 0
-	srv := NewServer(&mockStore{}, func() { calls++ }, ":8080")
+	srv := NewServer(&mockStore{}, func() bool { calls++; return true }, ":8080")
 
 	steps := []struct {
 		method, origin string
@@ -72,6 +73,9 @@ func TestResultsParameters(t *testing.T) {
 		"?limit=-1":  http.StatusBadRequest,
 		"?limit=abc": http.StatusBadRequest,
 		"?offset=-5": http.StatusBadRequest,
+
+		"?since=2026-01-02T03:04:05.000Z": http.StatusOK,
+		"?since=yesterday":                http.StatusBadRequest,
 	}
 	for query, want := range cases {
 		if got := serve(srv, "GET", "/api/results"+query, "").Code; got != want {
