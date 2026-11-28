@@ -33,6 +33,9 @@ func pickServer(ctx context.Context, candidates []*speedtest.Server, ping func(c
 			best = s
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if best == nil {
 		return nil, errors.New("no reachable servers")
 	}
@@ -55,8 +58,8 @@ func checkPhase(ctx context.Context, err error, rate speedtest.ByteRate) error {
 	return nil
 }
 
-func Run(timeout time.Duration) (*Result, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+func Run(parent context.Context, timeout time.Duration) (*Result, error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
 	// Create speedtest client
