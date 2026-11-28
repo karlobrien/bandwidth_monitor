@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -132,7 +134,7 @@ func run() error {
 
 	// Create web server
 	adapter := &storeAdapter{db: db}
-	server := web.NewServer(adapter, sched.TriggerNow, cfg.Port)
+	server := web.NewServer(adapter, sched.TriggerNow, net.JoinHostPort(cfg.BindAddr, strconv.Itoa(cfg.Port)))
 
 	// Setup graceful shutdown
 	sigCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

@@ -3,6 +3,7 @@ package web
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -17,7 +18,7 @@ func (m *mockStore) GetStats() (*Stats, error) {
 }
 
 func TestHealthEndpoint(t *testing.T) {
-	srv := NewServer(&mockStore{}, nil, 8080)
+	srv := NewServer(&mockStore{}, nil, ":8080")
 
 	req := httptest.NewRequest("GET", "/health", nil)
 	w := httptest.NewRecorder()
@@ -26,5 +27,63 @@ func TestHealthEndpoint(t *testing.T) {
 
 	if w.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d", w.Code)
+	}
+}
+
+func serve(s *Server, method, target, origin string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, nil)
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+	}
+	w := httptest.NewRecorder()
+	s.handler.ServeHTTP(w, req)
+	return w
+}
+
+func TestTriggerProtection(t *testing.T) {
+	calls := 0
+	srv := NewServer(&mockStore{}, func() { calls++ }, ":8080")
+
+	steps := []struct {
+		method, origin string
+		want           int
+	}{
+		{"GET", "", http.StatusMethodNotAllowed},
+		{"POST", "http://evil.example", http.StatusForbidden},
+		{"POST", "null", http.StatusForbidden},
+		{"POST", "http://example.com", http.StatusAccepted}, // httptest's default Host
+		{"POST", "", http.StatusTooManyRequests},
+	}
+	for _, step := range steps {
+		if got := serve(srv, step.method, "/api/test", step.origin).Code; got != step.want {
+			t.Errorf("%s origin %q: got %d, want %d", step.method, step.origin, got, step.want)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("expected 1 trigger, got %d", calls)
+	}
+}
+
+func TestResultsParameters(t *testing.T) {
+	srv := NewServer(&mockStore{}, nil, ":8080")
+	cases := map[string]int{
+		"":           http.StatusOK,
+		"?limit=50":  http.StatusOK,
+		"?limit=-1":  http.StatusBadRequest,
+		"?limit=abc": http.StatusBadRequest,
+		"?offset=-5": http.StatusBadRequest,
+	}
+	for query, want := range cases {
+		if got := serve(srv, "GET", "/api/results"+query, "").Code; got != want {
+			t.Errorf("%q: got %d, want %d", query, got, want)
+		}
+	}
+}
+
+func TestChartIsServedLocally(t *testing.T) {
+	srv := NewServer(&mockStore{}, nil, ":8080")
+	w := serve(srv, "GET", "/static/chart.umd.js", "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Chart.js v4.4.1") {
+		t.Errorf("chart not served: %d", w.Code)
 	}
 }

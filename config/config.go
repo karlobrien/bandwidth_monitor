@@ -11,6 +11,7 @@ type Config struct {
 	TestInterval        time.Duration
 	DBPath              string
 	Port                int
+	BindAddr            string // empty listens on all interfaces
 	RunOnStartup        bool
 	AdvertisedSpeedMbps float64
 }
@@ -37,6 +38,8 @@ func Load() (*Config, error) {
 	if v := os.Getenv("DB_PATH"); v != "" {
 		cfg.DBPath = v
 	}
+
+	cfg.BindAddr = os.Getenv("BIND_ADDR")
 
 	if v := os.Getenv("PORT"); v != "" {
 		p, err := strconv.Atoi(v)

@@ -42,6 +42,7 @@ Configuration is done via environment variables:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `PORT` | `8080` | Web server port |
+| `BIND_ADDR` | (all interfaces) | Address to listen on; `127.0.0.1` restricts to this machine. The API has no authentication |
 | `TEST_INTERVAL` | `1h` | Time between speed tests (e.g., `30m`, `2h`) |
 | `DB_PATH` | `./bandwidth.db` | SQLite database file path |
 | `RUN_ON_STARTUP` | `true` | Run a speed test immediately on startup |

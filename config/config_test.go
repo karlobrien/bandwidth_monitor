@@ -34,6 +34,7 @@ func TestLoadFromEnv(t *testing.T) {
 	t.Setenv("TEST_INTERVAL", "30m")
 	t.Setenv("DB_PATH", "/data/test.db")
 	t.Setenv("PORT", "9090")
+	t.Setenv("BIND_ADDR", "127.0.0.1")
 	t.Setenv("RUN_ON_STARTUP", "false")
 	t.Setenv("ADVERTISED_SPEED_MBPS", "100")
 
@@ -47,6 +48,9 @@ func TestLoadFromEnv(t *testing.T) {
 	}
 	if cfg.DBPath != "/data/test.db" {
 		t.Errorf("expected DBPath /data/test.db, got %s", cfg.DBPath)
+	}
+	if cfg.BindAddr != "127.0.0.1" {
+		t.Errorf("expected BindAddr 127.0.0.1, got %s", cfg.BindAddr)
 	}
 	if cfg.Port != 9090 {
 		t.Errorf("expected Port 9090, got %d", cfg.Port)
