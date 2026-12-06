@@ -105,7 +105,9 @@ scp bandwidth-monitor-arm64 user@pi:~/bandwidth-monitor/bandwidth-monitor
 scp bandwidth-monitor.service user@pi:~/
 ```
 
-Before copying it, change `User=` and the `/home/obrienk` paths in the service file to match your Pi.
+Before copying it, change `User=` and the `/home/obrienk` paths (`WorkingDirectory=` and `ExecStart=`) in the service file to match your Pi.
+
+The service listens on `127.0.0.1` only (set `BIND_ADDR=` to change that) and stores its database in `/var/lib/bandwidth-monitor/`, which systemd creates and is the only directory it can write to. If you ran an earlier version, stop the service, then move the old `bandwidth.db` (and any `-wal`/`-shm` files) there. systemd only creates the directory when the unit first starts, so start the service once first, or `sudo mkdir` it and `chown` it to the service `User=`.
 
 3. On the Pi, install and enable the service:
 ```bash
