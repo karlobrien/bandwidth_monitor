@@ -107,7 +107,7 @@ scp bandwidth-monitor.service user@pi:~/
 
 Before copying it, change `User=` and the `/home/obrienk` paths (`WorkingDirectory=` and `ExecStart=`) in the service file to match your Pi.
 
-The service listens on all interfaces (set `BIND_ADDR=127.0.0.1` in the service file to restrict it to the Pi itself) and stores its database in `/var/lib/bandwidth-monitor/`, which systemd creates and is the only directory it can write to. If you ran an earlier version, stop the service, then move the old `bandwidth.db` (and any `-wal`/`-shm` files) there. systemd only creates the directory when the unit first starts, so start the service once first, or `sudo mkdir` it and `chown` it to the service `User=`.
+The service listens on all interfaces (set `BIND_ADDR=127.0.0.1` in the service file to restrict it to the Pi itself) and stores its database in `/var/lib/bandwidth-monitor/`, which systemd creates and is the only directory it can write to. Upgrading an older install? Follow [Upgrading an existing systemd install](#upgrading-an-existing-systemd-install) instead of these steps.
 
 3. On the Pi, install and enable the service:
 ```bash
@@ -130,12 +130,12 @@ The service file changed a lot since the first version (it used to have no sandb
 
 1. **Note your current settings.** Run `systemctl cat bandwidth-monitor` and write down any values you changed (`User=`, paths, `PORT`, `TEST_INTERVAL`, and so on). Copying the new service file over yours discards them.
 2. **Stop the service** so the binary and database are not in use: `sudo systemctl stop bandwidth-monitor`.
-3. **Copy the new binary and service file** (steps 1 and 2 above), then re-apply your settings from step 1 to the new service file. Add `Environment=ADVERTISED_SPEED_MBPS=<your plan speed>` if you want the dashboard colour thresholds based on it.
+3. **Copy the new binary and service file** (the `scp` commands in steps 1 and 2 of the install above, then `chmod +x` the binary), and re-apply the settings you noted in upgrade step 1 to the new service file. Add `Environment=ADVERTISED_SPEED_MBPS=<your plan speed>` if you want the dashboard colour thresholds based on it.
 4. **Check who can reach the dashboard.** The service file listens on all interfaces (`BIND_ADDR=` is empty), so the dashboard works from other machines. The API has no authentication, so only run it on a network you trust, or set `BIND_ADDR=127.0.0.1` and use a reverse proxy (keep the `Host` header, see Security).
 5. **Move the database** to its new location (the schema has not changed, so existing data works as it is):
    ```bash
    sudo mkdir -p /var/lib/bandwidth-monitor
-   sudo cp ~/bandwidth-monitor/bandwidth.db* /var/lib/bandwidth-monitor/
+   sudo cp <old DB_PATH directory>/bandwidth.db* /var/lib/bandwidth-monitor/   # e.g. ~/bandwidth-monitor/
    sudo chown -R <User=value>: /var/lib/bandwidth-monitor
    ```
    Keep the originals as a backup until you have checked the dashboard. If you skip this, the service starts with an empty database.
@@ -145,7 +145,7 @@ The service file changed a lot since the first version (it used to have no sandb
    sudo systemctl daemon-reload
    sudo systemctl start bandwidth-monitor
    ```
-7. **Check it:** `systemctl status bandwidth-monitor`, `journalctl -u bandwidth-monitor -n 50`, then `curl http://127.0.0.1:8080/health` on the Pi (should print `ok`) and open the dashboard to confirm your history is there.
+7. **Check it:** `systemctl status bandwidth-monitor`, `journalctl -u bandwidth-monitor -n 50`, then `curl http://127.0.0.1:<PORT>/health` on the Pi (should print `ok`) and open the dashboard to confirm your history is there.
 
 ### Docker (optional)
 
