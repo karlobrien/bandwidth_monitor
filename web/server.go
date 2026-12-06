@@ -158,15 +158,11 @@ func (s *Server) handleTriggerTest(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cross-origin request refused", http.StatusForbidden)
 		return
 	}
-	if !s.allowTrigger() {
+	status, ok := s.requestTest()
+	if !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(int(triggerCooldown.Seconds())))
 		http.Error(w, "a test was requested less than a minute ago", http.StatusTooManyRequests)
 		return
-	}
-
-	status := "queued"
-	if s.trigger != nil && !s.trigger() {
-		status = "already queued"
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -187,14 +183,22 @@ func sameOrigin(r *http.Request) bool {
 	return err == nil && u.Host == r.Host
 }
 
-func (s *Server) allowTrigger() bool {
+// requestTest queues a test unless one was queued within triggerCooldown. The
+// cooldown only starts when a run is actually queued, so a request that finds
+// one already waiting doesn't lock out the next. The trigger doesn't block, so
+// it is safe to call under the lock, which keeps concurrent requests from both
+// queuing.
+func (s *Server) requestTest() (status string, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.lastTrigger.IsZero() && time.Since(s.lastTrigger) < triggerCooldown {
-		return false
+		return "", false
+	}
+	if s.trigger != nil && !s.trigger() {
+		return "already queued", true
 	}
 	s.lastTrigger = time.Now()
-	return true
+	return "queued", true
 }
 
 func internalError(w http.ResponseWriter, err error) {
