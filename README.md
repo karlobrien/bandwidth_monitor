@@ -124,6 +124,29 @@ sudo systemctl status bandwidth-monitor
 journalctl -u bandwidth-monitor -f
 ```
 
+### Upgrading an existing systemd install
+
+The service file changed a lot since the first version (it used to have no sandboxing, listened on all interfaces and kept the database next to the binary). Replacing the binary alone is not enough. Do all of these, in order, on the Pi:
+
+1. **Note your current settings.** Run `systemctl cat bandwidth-monitor` and write down any values you changed (`User=`, paths, `PORT`, `TEST_INTERVAL`, and so on). Copying the new service file over yours discards them.
+2. **Stop the service** so the binary and database are not in use: `sudo systemctl stop bandwidth-monitor`.
+3. **Copy the new binary and service file** (steps 1 and 2 above), then re-apply your settings from step 1 to the new service file. Add `Environment=ADVERTISED_SPEED_MBPS=<your plan speed>` if you want the dashboard colour thresholds based on it.
+4. **Decide who can reach the dashboard.** The new service file sets `BIND_ADDR=127.0.0.1`, so the dashboard and API are only reachable from the Pi itself. To use it from another machine, either put a reverse proxy in front (keep the `Host` header, see Security) or change that line to `BIND_ADDR=` (all interfaces). The API has no authentication, so only do that on a network you trust.
+5. **Move the database** to its new location (the schema has not changed, so existing data works as it is):
+   ```bash
+   sudo mkdir -p /var/lib/bandwidth-monitor
+   sudo cp ~/bandwidth-monitor/bandwidth.db* /var/lib/bandwidth-monitor/
+   sudo chown -R <User=value>: /var/lib/bandwidth-monitor
+   ```
+   Keep the originals as a backup until you have checked the dashboard. If you skip this, the service starts with an empty database.
+6. **Reload and start:**
+   ```bash
+   sudo mv ~/bandwidth-monitor.service /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl start bandwidth-monitor
+   ```
+7. **Check it:** `systemctl status bandwidth-monitor`, `journalctl -u bandwidth-monitor -n 50`, then `curl http://127.0.0.1:8080/health` on the Pi (should print `ok`) and open the dashboard to confirm your history is there.
+
 ### Docker (optional)
 
 ```dockerfile
