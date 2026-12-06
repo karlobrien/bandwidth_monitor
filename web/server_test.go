@@ -110,3 +110,21 @@ func TestStatsEndpoint(t *testing.T) {
 		t.Errorf("database error leaked: %d %s", failed.Code, failed.Body)
 	}
 }
+
+// A request that finds a run already queued must not start the cooldown.
+func TestCooldownStartsOnlyWhenQueued(t *testing.T) {
+	queued := false
+	srv := NewServer(&mockStore{}, func() bool { return queued }, ":8080")
+
+	if w := serve(srv, "POST", "/api/test", ""); w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), "already queued") {
+		t.Fatalf("got %d %q, want 202 already queued", w.Code, w.Body.String())
+	}
+
+	queued = true
+	if got := serve(srv, "POST", "/api/test", "").Code; got != http.StatusAccepted {
+		t.Errorf("after an already-queued request got %d, want 202", got)
+	}
+	if got := serve(srv, "POST", "/api/test", "").Code; got != http.StatusTooManyRequests {
+		t.Errorf("after a queued request got %d, want 429", got)
+	}
+}

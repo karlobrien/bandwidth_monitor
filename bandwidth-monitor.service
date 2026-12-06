@@ -14,15 +14,24 @@ RestartSec=10
 # Environment configuration
 Environment=PORT=8080
 Environment=TEST_INTERVAL=1h
-Environment=DB_PATH=/home/obrienk/bandwidth-monitor/bandwidth.db
+Environment=DB_PATH=/var/lib/bandwidth-monitor/bandwidth.db
+# Listens on all interfaces so the dashboard works remotely. The API has no
+# auth, so only use this on a trusted network; set BIND_ADDR=127.0.0.1 to restrict it.
+Environment=BIND_ADDR=
+# Environment=ADVERTISED_SPEED_MBPS=500
 Environment=RUN_ON_STARTUP=true
 
-# Sandboxing: only the install directory is writable
+# Sandboxing: only the state directory (/var/lib/bandwidth-monitor) is writable,
+# so the service cannot modify its own binary
+StateDirectory=bandwidth-monitor
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=/home/obrienk/bandwidth-monitor
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 
 # Logging
 StandardOutput=journal
