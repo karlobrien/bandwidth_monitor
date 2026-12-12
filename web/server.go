@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -43,19 +44,55 @@ type Stats struct {
 	MaxDownloadMbps float64 `json:"max_download_mbps"`
 	AvgUploadMbps   float64 `json:"avg_upload_mbps"`
 	AvgLatencyMs    float64 `json:"avg_latency_ms"`
+	// MinDownloadAt and MaxDownloadAt are RFC 3339 times, or null with no successful tests.
+	MinDownloadAt *string `json:"min_download_at"`
+	MaxDownloadAt *string `json:"max_download_at"`
 	// AdvertisedSpeedMbps is zero when not configured.
+	AdvertisedSpeedMbps float64 `json:"advertised_speed_mbps"`
+}
+
+// Bucket is the average of the usable tests in one slice of time. The speeds
+// are null when the slice held only failures.
+type Bucket struct {
+	Start        string   `json:"start"`
+	DownloadMbps *float64 `json:"download_mbps"`
+	UploadMbps   *float64 `json:"upload_mbps"`
+	LatencyMs    *float64 `json:"latency_ms"`
+	Tests        int      `json:"tests"`
+	Failed       int      `json:"failed"`
+}
+
+type Failure struct {
+	ID        int64  `json:"id"`
+	Timestamp string `json:"timestamp"`
+	Error     string `json:"error"`
+}
+
+type History struct {
+	Buckets  []Bucket  `json:"buckets"`
+	Failures []Failure `json:"failures"`
+}
+
+// Info is the read-only configuration the dashboard needs.
+type Info struct {
+	TestIntervalSeconds int     `json:"test_interval_seconds"`
 	AdvertisedSpeedMbps float64 `json:"advertised_speed_mbps"`
 }
 
 type Store interface {
 	GetResults(since time.Time, limit, offset int) ([]Result, error)
-	GetStats() (*Stats, error)
+	// GetStats covers the tests at or after since; a zero since covers all of them.
+	GetStats(since time.Time) (*Stats, error)
+	GetHistory(since time.Time, bucket time.Duration) (*History, error)
 }
 
 // TriggerFunc queues a test, reporting false if one was already waiting.
 type TriggerFunc func() bool
 
 type Server struct {
+	// Info is served by /api/config. Set it before the server starts.
+	Info Info
+
 	store   Store
 	trigger TriggerFunc
 	handler http.Handler
@@ -75,14 +112,16 @@ func NewServer(store Store, trigger TriggerFunc, addr string) *Server {
 	mux.HandleFunc("/health", s.handleHealth)
 	mux.HandleFunc("/api/results", s.handleResults)
 	mux.HandleFunc("/api/stats", s.handleStats)
+	mux.HandleFunc("/api/history", s.handleHistory)
+	mux.HandleFunc("/api/config", s.handleConfig)
 	mux.HandleFunc("/api/test", s.handleTriggerTest)
 	mux.Handle("/static/", http.FileServer(http.FS(static)))
 	mux.HandleFunc("/", s.handleDashboard)
 
-	s.handler = mux
+	s.handler = noStore(mux)
 	s.http = &http.Server{
 		Addr:              addr,
-		Handler:           mux,
+		Handler:           s.handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -117,14 +156,9 @@ func (s *Server) handleResults(w http.ResponseWriter, r *http.Request) {
 		offset = o
 	}
 
-	var since time.Time
-	if v := r.URL.Query().Get("since"); v != "" {
-		t, err := time.Parse(time.RFC3339, v)
-		if err != nil {
-			http.Error(w, "since must be an RFC 3339 time", http.StatusBadRequest)
-			return
-		}
-		since = t
+	since, ok := parseSince(w, r)
+	if !ok {
+		return
 	}
 
 	results, err := s.store.GetResults(since, limit, offset)
@@ -137,8 +171,38 @@ func (s *Server) handleResults(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(results)
 }
 
+// parseSince reads the optional since parameter, answering 400 itself when it
+// is not an RFC 3339 time.
+func parseSince(w http.ResponseWriter, r *http.Request) (time.Time, bool) {
+	v := r.URL.Query().Get("since")
+	if v == "" {
+		return time.Time{}, true
+	}
+	t, err := time.Parse(time.RFC3339, v)
+	if err != nil {
+		http.Error(w, "since must be an RFC 3339 time", http.StatusBadRequest)
+		return time.Time{}, false
+	}
+	return t, true
+}
+
+// noStore stops browsers and proxies reusing a stale dashboard or reading. The
+// vendored script under /static/ can be cached.
+func noStore(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/static/") {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
-	stats, err := s.store.GetStats()
+	since, ok := parseSince(w, r)
+	if !ok {
+		return
+	}
+	stats, err := s.store.GetStats(since)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -146,6 +210,42 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(stats)
+}
+
+const (
+	defaultBucket = time.Hour
+	minBucket     = time.Minute
+	maxBucket     = 31 * 24 * time.Hour
+)
+
+func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
+	since, ok := parseSince(w, r)
+	if !ok {
+		return
+	}
+	bucket := defaultBucket
+	if v := r.URL.Query().Get("bucket"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || time.Duration(n)*time.Second < minBucket || time.Duration(n)*time.Second > maxBucket {
+			http.Error(w, "bucket must be a number of seconds from 60 to 2678400", http.StatusBadRequest)
+			return
+		}
+		bucket = time.Duration(n) * time.Second
+	}
+
+	history, err := s.store.GetHistory(since, bucket)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(history)
+}
+
+func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(s.Info)
 }
 
 func (s *Server) handleTriggerTest(w http.ResponseWriter, r *http.Request) {

@@ -43,8 +43,8 @@ func (a *storeAdapter) GetResults(since time.Time, limit, offset int) ([]web.Res
 	return webResults, nil
 }
 
-func (a *storeAdapter) GetStats() (*web.Stats, error) {
-	stats, err := a.db.GetStats()
+func (a *storeAdapter) GetStats(since time.Time) (*web.Stats, error) {
+	stats, err := a.db.GetStats(since)
 	if err != nil {
 		return nil, err
 	}
@@ -57,9 +57,50 @@ func (a *storeAdapter) GetStats() (*web.Stats, error) {
 		MaxDownloadMbps: stats.MaxDownloadMbps,
 		AvgUploadMbps:   stats.AvgUploadMbps,
 		AvgLatencyMs:    stats.AvgLatencyMs,
+		MinDownloadAt:   formatTime(stats.MinDownloadAt),
+		MaxDownloadAt:   formatTime(stats.MaxDownloadAt),
 
 		AdvertisedSpeedMbps: a.advertisedSpeed,
 	}, nil
+}
+
+// formatTime returns nil for the zero time, which JSON shows as null.
+func formatTime(t time.Time) *string {
+	if t.IsZero() {
+		return nil
+	}
+	s := t.Format(time.RFC3339)
+	return &s
+}
+
+func (a *storeAdapter) GetHistory(since time.Time, bucket time.Duration) (*web.History, error) {
+	buckets, err := a.db.GetBuckets(since, bucket)
+	if err != nil {
+		return nil, err
+	}
+	failures, err := a.db.GetFailures(since, 20)
+	if err != nil {
+		return nil, err
+	}
+
+	h := &web.History{
+		Buckets:  make([]web.Bucket, len(buckets)),
+		Failures: make([]web.Failure, len(failures)),
+	}
+	for i, b := range buckets {
+		h.Buckets[i] = web.Bucket{
+			Start:        b.Start.Format(time.RFC3339),
+			DownloadMbps: b.DownloadMbps,
+			UploadMbps:   b.UploadMbps,
+			LatencyMs:    b.LatencyMs,
+			Tests:        b.Tests,
+			Failed:       b.Failed,
+		}
+	}
+	for i, f := range failures {
+		h.Failures[i] = web.Failure{ID: f.ID, Timestamp: f.Timestamp.Format(time.RFC3339), Error: *f.Error}
+	}
+	return h, nil
 }
 
 func main() {
@@ -138,6 +179,11 @@ func run() error {
 	// Create web server
 	adapter := &storeAdapter{db: db, advertisedSpeed: cfg.AdvertisedSpeedMbps}
 	server := web.NewServer(adapter, sched.TriggerNow, net.JoinHostPort(cfg.BindAddr, strconv.Itoa(cfg.Port)))
+
+	server.Info = web.Info{
+		TestIntervalSeconds: int(cfg.TestInterval / time.Second),
+		AdvertisedSpeedMbps: cfg.AdvertisedSpeedMbps,
+	}
 
 	// Setup graceful shutdown
 	sigCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
