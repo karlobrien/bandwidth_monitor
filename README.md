@@ -62,7 +62,9 @@ TEST_INTERVAL=30m PORT=3000 ./bandwidth-monitor
 | `/` | GET | Web dashboard |
 | `/health` | GET | Health check (returns `ok`) |
 | `/api/results` | GET | Speed test results (JSON) |
-| `/api/stats` | GET | Aggregate statistics (JSON) |
+| `/api/stats` | GET | Aggregate statistics (JSON), all-time or for a range |
+| `/api/history` | GET | Averaged slices of time for charting, plus the newest failed tests (JSON) |
+| `/api/config` | GET | Test interval and advertised speed the dashboard uses (JSON) |
 | `/api/test` | POST | Queue an immediate speed test (at most one a minute; cross-origin browser requests are refused) |
 
 ### Query Parameters
@@ -71,6 +73,13 @@ TEST_INTERVAL=30m PORT=3000 ./bandwidth-monitor
 - `limit` - Number of results to return (default: 100, maximum: 10000)
 - `since` - Only results at or after this RFC 3339 time, e.g. `2026-01-02T03:04:05Z`
 - `offset` - Pagination offset (default: 0)
+
+**GET /api/stats**
+- `since` - Only count tests at or after this RFC 3339 time. Without it, all tests are counted. The response includes when the minimum and maximum download happened.
+
+**GET /api/history**
+- `since` - Only include tests at or after this RFC 3339 time
+- `bucket` - Slice length in seconds, from 60 to 2678400 (default: 3600). Each slice averages its successful tests and counts its failures. The response also lists up to 20 recent failed tests.
 
 ### Example API Usage
 

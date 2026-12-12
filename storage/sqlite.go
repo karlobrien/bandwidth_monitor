@@ -77,31 +77,40 @@ type Stats struct {
 	MaxDownloadMbps float64
 	AvgUploadMbps   float64
 	AvgLatencyMs    float64
+	// MinDownloadAt and MaxDownloadAt are zero when there are no successful tests.
+	MinDownloadAt time.Time
+	MaxDownloadAt time.Time
 }
 
-func (d *DB) GetStats() (*Stats, error) {
+// usable matches a test that produced real measurements. Older versions stored
+// failed measurements as successes with a zero or negative speed, so the speed
+// is checked as well as the error.
+const usable = `error IS NULL AND download_mbps > 0 AND (upload_mbps IS NULL OR upload_mbps > 0)`
+
+// sinceText matches the text format written by CURRENT_TIMESTAMP. A zero since
+// sorts before every stored value.
+func sinceText(since time.Time) string {
+	return since.UTC().Format(time.DateTime)
+}
+
+// GetStats summarises the tests at or after since. A zero since covers all of them.
+func (d *DB) GetStats(since time.Time) (*Stats, error) {
 	var stats Stats
+	from := sinceText(since)
 
-	err := d.db.QueryRow(`SELECT COUNT(*) FROM speed_tests`).Scan(&stats.TotalTests)
-	if err != nil {
-		return nil, err
-	}
-
-	err = d.db.QueryRow(`SELECT COUNT(*) FROM speed_tests WHERE error IS NULL`).Scan(&stats.SuccessfulTests)
-	if err != nil {
-		return nil, err
-	}
-
-	row := d.db.QueryRow(`
+	err := d.db.QueryRow(`
 		SELECT
-			COALESCE(AVG(download_mbps), 0),
-			COALESCE(MIN(download_mbps), 0),
-			COALESCE(MAX(download_mbps), 0),
-			COALESCE(AVG(upload_mbps), 0),
-			COALESCE(AVG(latency_ms), 0)
-		FROM speed_tests WHERE error IS NULL
-	`)
-	err = row.Scan(
+			COUNT(*),
+			COALESCE(SUM(CASE WHEN `+usable+` THEN 1 ELSE 0 END), 0),
+			COALESCE(AVG(CASE WHEN `+usable+` THEN download_mbps END), 0),
+			COALESCE(MIN(CASE WHEN `+usable+` THEN download_mbps END), 0),
+			COALESCE(MAX(CASE WHEN `+usable+` THEN download_mbps END), 0),
+			COALESCE(AVG(CASE WHEN `+usable+` THEN upload_mbps END), 0),
+			COALESCE(AVG(CASE WHEN `+usable+` THEN latency_ms END), 0)
+		FROM speed_tests WHERE timestamp >= ?`, from,
+	).Scan(
+		&stats.TotalTests,
+		&stats.SuccessfulTests,
 		&stats.AvgDownloadMbps,
 		&stats.MinDownloadMbps,
 		&stats.MaxDownloadMbps,
@@ -111,8 +120,96 @@ func (d *DB) GetStats() (*Stats, error) {
 	if err != nil {
 		return nil, err
 	}
+	if stats.SuccessfulTests == 0 {
+		return &stats, nil
+	}
 
+	at := func(order string) (time.Time, error) {
+		var t time.Time
+		err := d.db.QueryRow(
+			`SELECT timestamp FROM speed_tests WHERE `+usable+` AND timestamp >= ?
+			 ORDER BY download_mbps `+order+`, id DESC LIMIT 1`, from,
+		).Scan(&t)
+		return t, err
+	}
+	if stats.MinDownloadAt, err = at("ASC"); err != nil {
+		return nil, err
+	}
+	if stats.MaxDownloadAt, err = at("DESC"); err != nil {
+		return nil, err
+	}
 	return &stats, nil
+}
+
+// Bucket averages the usable tests in one time slice. The speeds are nil when
+// the slice held only failures.
+type Bucket struct {
+	Start        time.Time
+	DownloadMbps *float64
+	UploadMbps   *float64
+	LatencyMs    *float64
+	Tests        int
+	Failed       int
+}
+
+// GetBuckets groups the tests at or after since into slices of the given
+// length, oldest first, so a long history can be charted with a few points.
+func (d *DB) GetBuckets(since time.Time, bucket time.Duration) ([]Bucket, error) {
+	secs := int64(bucket / time.Second)
+	if secs < 1 {
+		secs = 1
+	}
+	rows, err := d.db.Query(`
+		SELECT
+			(CAST(strftime('%s', timestamp) AS INTEGER) / ?) * ? AS start,
+			AVG(CASE WHEN `+usable+` THEN download_mbps END),
+			AVG(CASE WHEN `+usable+` THEN upload_mbps END),
+			AVG(CASE WHEN `+usable+` THEN latency_ms END),
+			COUNT(*),
+			SUM(CASE WHEN `+usable+` THEN 0 ELSE 1 END)
+		FROM speed_tests WHERE timestamp >= ?
+		GROUP BY start ORDER BY start`, secs, secs, sinceText(since))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	buckets := []Bucket{}
+	for rows.Next() {
+		var b Bucket
+		var start int64
+		if err := rows.Scan(&start, &b.DownloadMbps, &b.UploadMbps, &b.LatencyMs, &b.Tests, &b.Failed); err != nil {
+			return nil, err
+		}
+		b.Start = time.Unix(start, 0).UTC()
+		buckets = append(buckets, b)
+	}
+	return buckets, rows.Err()
+}
+
+// GetFailures returns the newest failed tests at or after since, newest first.
+// A test with unusable speeds but no message reports a generic error.
+func (d *DB) GetFailures(since time.Time, limit int) ([]SpeedTestResult, error) {
+	rows, err := d.db.Query(
+		`SELECT id, timestamp, COALESCE(error, 'invalid measurement')
+		 FROM speed_tests WHERE NOT (`+usable+`) AND timestamp >= ?
+		 ORDER BY timestamp DESC, id DESC LIMIT ?`, sinceText(since), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	failures := []SpeedTestResult{}
+	for rows.Next() {
+		var r SpeedTestResult
+		var msg string
+		if err := rows.Scan(&r.ID, &r.Timestamp, &msg); err != nil {
+			return nil, err
+		}
+		r.Error = &msg
+		failures = append(failures, r)
+	}
+	return failures, rows.Err()
 }
 
 // GetResults returns results newest first. A zero since returns all of them.
@@ -120,8 +217,7 @@ func (d *DB) GetResults(since time.Time, limit, offset int) ([]SpeedTestResult, 
 	rows, err := d.db.Query(
 		`SELECT id, timestamp, download_mbps, upload_mbps, latency_ms, error
 		 FROM speed_tests WHERE timestamp >= ? ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?`,
-		// matches the text format written by CURRENT_TIMESTAMP
-		since.UTC().Format(time.DateTime), limit, offset,
+		sinceText(since), limit, offset,
 	)
 	if err != nil {
 		return nil, err
