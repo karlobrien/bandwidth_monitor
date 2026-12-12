@@ -287,9 +287,12 @@
 
         function narrow() { return window.matchMedia('(max-width: 640px)').matches; }
 
+        let spanMs = RANGES[range].ms;
+
+        // Short spans label ticks with the time, long ones with the date.
         function formatTick(ms) {
             const d = new Date(ms);
-            if (range === '24h') return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            if (spanMs <= 2 * 24 * HOUR) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
             return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
         }
 
@@ -434,7 +437,10 @@
 
             const now = Date.now();
             const r = RANGES[range];
-            const min = r.ms ? now - r.ms : (buckets.length ? Date.parse(buckets[0].start) : now - HOUR);
+            // Buckets start on slice boundaries, so the first can begin before the range does.
+            const first = buckets.length ? Date.parse(buckets[0].start) : now - HOUR;
+            const min = r.ms ? Math.min(now - r.ms, first) : first;
+            spanMs = now - min;
             for (const chart of [speedChart, latencyChart]) {
                 chart.options.scales.x.min = min;
                 chart.options.scales.x.max = now;
@@ -492,10 +498,10 @@
         }
 
         function updateLatest(stats) {
-            const failedLatest = latest && latest.download_mbps === null;
+            const failedLatest = latest && (latest.error !== null || !(latest.download_mbps > 0));
             const errEl = $('latestError');
             errEl.hidden = !failedLatest;
-            if (failedLatest) errEl.textContent = 'Latest test failed: ' + (latest.error || 'unknown error');
+            if (failedLatest) errEl.textContent = 'Latest test failed: ' + (latest.error || 'invalid measurement');
 
             if (!latest || failedLatest) {
                 $('downloadSpeed').textContent = '--';

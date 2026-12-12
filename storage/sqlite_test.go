@@ -236,3 +236,25 @@ func TestGetBucketsAndFailures(t *testing.T) {
 		t.Errorf("newest first with a generic message for unusable speeds: %q, %q", *failures[0].Error, *failures[1].Error)
 	}
 }
+
+// A row with no error and no speeds is not a success, and must still be counted
+// as a failure rather than vanishing from both.
+func TestRowWithoutSpeedsIsAFailure(t *testing.T) {
+	db, err := NewDB(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.db.Exec(`INSERT INTO speed_tests (download_mbps) VALUES (NULL)`); err != nil {
+		t.Fatal(err)
+	}
+
+	stats, err := db.GetStats(time.Time{})
+	if err != nil || stats.TotalTests != 1 || stats.SuccessfulTests != 0 {
+		t.Errorf("stats: %+v %v", stats, err)
+	}
+	failures, err := db.GetFailures(time.Time{}, 10)
+	if err != nil || len(failures) != 1 || *failures[0].Error != "invalid measurement" {
+		t.Errorf("failures: %v %v", failures, err)
+	}
+}

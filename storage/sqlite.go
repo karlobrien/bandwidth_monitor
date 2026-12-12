@@ -85,7 +85,9 @@ type Stats struct {
 // usable matches a test that produced real measurements. Older versions stored
 // failed measurements as successes with a zero or negative speed, so the speed
 // is checked as well as the error.
-const usable = `error IS NULL AND download_mbps > 0 AND (upload_mbps IS NULL OR upload_mbps > 0)`
+// COALESCE keeps a row with a NULL speed from making the whole test NULL,
+// which would drop it from both the successes and the failures.
+const usable = `COALESCE(error IS NULL AND download_mbps > 0 AND (upload_mbps IS NULL OR upload_mbps > 0), 0)`
 
 // sinceText matches the text format written by CURRENT_TIMESTAMP. A zero since
 // sorts before every stored value.

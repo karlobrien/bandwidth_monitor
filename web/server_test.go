@@ -170,3 +170,29 @@ func TestConfigEndpointAndCaching(t *testing.T) {
 		t.Errorf("static files should stay cacheable, got %q", got)
 	}
 }
+
+type historyStore struct{ mockStore }
+
+func (h *historyStore) GetHistory(since time.Time, bucket time.Duration) (*History, error) {
+	dl := 100.5
+	return &History{
+		Buckets:  []Bucket{{Start: "2026-01-02T00:00:00Z", DownloadMbps: &dl, Tests: 3, Failed: 1}},
+		Failures: []Failure{{ID: 7, Timestamp: "2026-01-02T01:00:00Z", Error: "timeout"}},
+	}, nil
+}
+
+func TestHistoryResponseShape(t *testing.T) {
+	w := serve(NewServer(&historyStore{}, nil, ":8080"), "GET", "/api/history?bucket=3600", "")
+	body := w.Body.String()
+	for _, want := range []string{
+		`"buckets":[{"start":"2026-01-02T00:00:00Z","download_mbps":100.5,"upload_mbps":null,"latency_ms":null,"tests":3,"failed":1}]`,
+		`"failures":[{"id":7,"timestamp":"2026-01-02T01:00:00Z","error":"timeout"}]`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("response missing %s\ngot %s", want, body)
+		}
+	}
+	if got := serve(NewServer(&mockStore{}, nil, ":8080"), "GET", "/api/history", "").Body.String(); !strings.Contains(got, `"buckets":[]`) || !strings.Contains(got, `"failures":[]`) {
+		t.Errorf("empty history must serialise as arrays, got %s", got)
+	}
+}

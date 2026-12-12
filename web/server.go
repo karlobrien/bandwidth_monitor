@@ -216,7 +216,6 @@ const (
 	defaultBucket = time.Hour
 	minBucket     = time.Minute
 	maxBucket     = 31 * 24 * time.Hour
-	maxFailures   = 20
 )
 
 func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
